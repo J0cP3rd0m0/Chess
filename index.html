@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ajedrez FIDE Internacional · Tablero, Reloj y Planilla</title>
+  <meta name="description" content="Tablero de ajedrez reglamentario FIDE con piezas de madera, tablero blanco y negro, reloj programable y nomenclatura algebraica movimiento a movimiento." />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-emblem" aria-hidden="true">♔</span>
+        <div class="brand-text">
+          <h1>Ajedrez FIDE</h1>
+          <span class="brand-sub">Reglamento Internacional · Piezas de Madera</span>
+        </div>
+      </div>
+
+      <div id="status-pill" class="status-pill" role="status" aria-live="polite">
+        <span class="status-dot dot-white"></span>
+        <span id="status-text">Turno: Blancas</span>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-notation-lang" class="btn btn-ghost btn-sm" title="Cambiar idioma de nomenclatura algebraica (Español / FIDE Internacional)">
+          Notación: <strong id="notation-lang-label">ES</strong>
+        </button>
+        <button id="btn-flip" class="btn btn-ghost btn-sm" title="Girar el tablero 180°">
+          ⇅ Girar
+        </button>
+        <button id="btn-sound" class="btn btn-ghost btn-sm" title="Activar o silenciar sonido de madera" aria-pressed="true">
+          🔊 Sonido
+        </button>
+        <button id="btn-new-game" class="btn btn-primary btn-sm">
+          Nueva partida
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content Grid -->
+    <main class="main-grid">
+      <!-- Left/Center Column: Chessboard Arena -->
+      <section class="board-arena" aria-label="Tablero de ajedrez">
+        <!-- Top Player Bar -->
+        <div id="player-bar-top" class="player-bar">
+          <div class="player-identity">
+            <span class="wood-swatch swatch-dark" id="swatch-top"></span>
+            <span class="player-name" id="name-top">Negras</span>
+            <span class="turn-badge" id="turn-badge-top" hidden>En turno</span>
+          </div>
+          <div class="captured-strip">
+            <div class="captured-pieces" id="captured-top" aria-label="Piezas capturadas"></div>
+            <span class="material-adv" id="adv-top"></span>
+          </div>
+        </div>
+
+        <!-- History Review Banner -->
+        <div id="review-banner" class="review-banner" hidden>
+          <span id="review-banner-text">Revisando posición anterior</span>
+          <button id="btn-return-live" class="btn btn-xs btn-primary">Volver en vivo</button>
+        </div>
+
+        <!-- Board Frame -->
+        <div class="board-frame">
+          <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez 8 por 8">
+            <!-- 64 squares injected dynamically by app.js -->
+          </div>
+
+          <!-- Pawn Promotion Modal Overlay -->
+          <div id="promotion-modal" class="board-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="promo-title">
+            <div class="promo-card">
+              <h2 id="promo-title">Coronación de peón (Art. 3.7.5 FIDE)</h2>
+              <p class="promo-subtitle">Elige la pieza a la que deseas promocionar:</p>
+              <div id="promo-choices" class="promo-choices"></div>
+            </div>
+          </div>
+
+          <!-- Game Over Banner Overlay -->
+          <div id="gameover-modal" class="board-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+            <div class="gameover-card">
+              <div id="gameover-score" class="gameover-score">1 - 0</div>
+              <h2 id="gameover-title">Jaque Mate</h2>
+              <p id="gameover-reason" class="gameover-reason"></p>
+              <div class="gameover-actions">
+                <button id="btn-gameover-inspect" class="btn btn-ghost">Ver tablero</button>
+                <button id="btn-gameover-pgn" class="btn btn-ghost">Descargar PGN</button>
+                <button id="btn-gameover-new" class="btn btn-primary">Nueva partida</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Player Bar -->
+        <div id="player-bar-bottom" class="player-bar">
+          <div class="player-identity">
+            <span class="wood-swatch swatch-light" id="swatch-bottom"></span>
+            <span class="player-name" id="name-bottom">Blancas</span>
+            <span class="turn-badge" id="turn-badge-bottom">En turno</span>
+          </div>
+          <div class="captured-strip">
+            <div class="captured-pieces" id="captured-bottom" aria-label="Piezas capturadas"></div>
+            <span class="material-adv" id="adv-bottom"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Clock Panel + Move-by-Move Notation -->
+      <aside class="side-panel">
+        <!-- FIDE Digital Clock Panel -->
+        <section class="panel-card clock-panel" aria-label="Panel del reloj de ajedrez">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Reloj FIDE</h2>
+              <span id="clock-mode-badge" class="badge">15+10 Fischer</span>
+            </div>
+            <div class="clock-header-btns">
+              <button id="btn-clock-start" class="btn btn-xs btn-accent" title="Iniciar el reloj de Blancas antes del primer movimiento">
+                ▶ Iniciar
+              </button>
+              <button id="btn-clock-pause" class="btn btn-xs btn-ghost" title="Pausar o reanudar el reloj" disabled>
+                ⏸ Pausar
+              </button>
+              <button id="btn-toggle-clock-config" class="btn btn-xs btn-ghost" aria-expanded="true" title="Programar tiempos antes del juego">
+                ⚙ Programar
+              </button>
+            </div>
+          </div>
+
+          <!-- Dual Digital Displays -->
+          <div class="clock-displays">
+            <div id="clock-card-w" class="clock-face clock-white">
+              <div class="clock-label-row">
+                <span class="wood-swatch swatch-light sm"></span>
+                <span class="clock-side-label">Blancas</span>
+                <span id="clock-inc-w" class="clock-inc-tag">+10s</span>
+              </div>
+              <div id="clock-time-w" class="clock-digits" aria-label="Tiempo de Blancas">15:00</div>
+              <div id="clock-delay-w" class="clock-delay-indicator"></div>
+            </div>
+
+            <div id="clock-card-b" class="clock-face clock-black">
+              <div class="clock-label-row">
+                <span class="wood-swatch swatch-dark sm"></span>
+                <span class="clock-side-label">Negras</span>
+                <span id="clock-inc-b" class="clock-inc-tag">+10s</span>
+              </div>
+              <div id="clock-time-b" class="clock-digits" aria-label="Tiempo de Negras">15:00</div>
+              <div id="clock-delay-b" class="clock-delay-indicator"></div>
+            </div>
+          </div>
+
+          <!-- Pre-game Clock Programmer -->
+          <div id="clock-config-drawer" class="clock-config-drawer">
+            <div id="clock-locked-note" class="clock-locked-note" hidden>
+              Partida en curso. Pulsa <strong>Nueva partida</strong> para reprogramar el reloj.
+            </div>
+
+            <div id="clock-config-controls">
+              <div class="presets-label">Controles oficiales FIDE y rápidos</div>
+              <div id="clock-presets" class="preset-grid"></div>
+
+              <div class="custom-clock-grid">
+                <label class="field">
+                  <span>Modalidad</span>
+                  <select id="input-clock-mode">
+                    <option value="fischer">Incremento Fischer (FIDE)</option>
+                    <option value="delay">Retardo simple (Delay)</option>
+                    <option value="unlimited">Sin reloj (Ilimitado)</option>
+                  </select>
+                </label>
+
+                <label class="field checkbox-field">
+                  <input type="checkbox" id="input-asymmetric" />
+                  <span>Tiempo asimétrico (hándicap)</span>
+                </label>
+              </div>
+
+              <div id="symmetric-inputs" class="time-inputs-row">
+                <label class="field">
+                  <span>Minutos</span>
+                  <input type="number" id="input-minutes" min="0" max="180" step="1" value="15" />
+                </label>
+                <label class="field">
+                  <span id="label-inc-sym">Incremento (seg)</span>
+                  <input type="number" id="input-increment" min="0" max="60" step="1" value="10" />
+                </label>
+              </div>
+
+              <div id="asymmetric-inputs" class="asymmetric-grid" hidden>
+                <div class="asym-row">
+                  <span class="asym-side">Blancas</span>
+                  <label class="field compact">
+                    <span>Min</span>
+                    <input type="number" id="input-w-minutes" min="0" max="180" value="15" />
+                  </label>
+                  <label class="field compact">
+                    <span>Seg</span>
+                    <input type="number" id="input-w-increment" min="0" max="60" value="10" />
+                  </label>
+                </div>
+                <div class="asym-row">
+                  <span class="asym-side">Negras</span>
+                  <label class="field compact">
+                    <span>Min</span>
+                    <input type="number" id="input-b-minutes" min="0" max="180" value="15" />
+                  </label>
+                  <label class="field compact">
+                    <span>Seg</span>
+                    <input type="number" id="input-b-increment" min="0" max="60" value="10" />
+                  </label>
+                </div>
+              </div>
+
+              <button id="btn-apply-clock" class="btn btn-primary btn-block btn-sm">
+                Aplicar tiempo programado
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Move-by-Move Notation & FIDE Actions -->
+        <section class="panel-card notation-panel" aria-label="Nomenclatura de la partida">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Planilla de Partida</h2>
+              <span id="move-count-badge" class="badge">0 jugadas</span>
+            </div>
+            <span id="fifty-move-counter" class="rule-counter" title="Contador de regla de 50 movimientos FIDE (Art. 9.3)">
+              50 mov: 0/50
+            </span>
+          </div>
+
+          <!-- Dynamic FIDE Claim & Draw Offer Banner -->
+          <div id="fide-alerts" class="fide-alerts" hidden>
+            <button id="btn-claim-threefold" class="btn btn-warning btn-xs btn-block" hidden>
+              ⚖ Reclamar tablas · Triple repetición (Art. 9.2 FIDE)
+            </button>
+            <button id="btn-claim-fifty" class="btn btn-warning btn-xs btn-block" hidden>
+              ⚖ Reclamar tablas · Regla 50 movimientos (Art. 9.3 FIDE)
+            </button>
+            <div id="draw-offer-banner" class="draw-offer-banner" hidden>
+              <span id="draw-offer-text">Blancas ofrecen tablas</span>
+              <div class="draw-offer-btns">
+                <button id="btn-accept-draw" class="btn btn-xs btn-primary">Aceptar</button>
+                <button id="btn-decline-draw" class="btn btn-xs btn-ghost">Rechazar</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Two-column algebraic scoresheet -->
+          <div class="scoresheet-wrap" id="scoresheet-wrap">
+            <table class="scoresheet-table">
+              <thead>
+                <tr>
+                  <th class="col-num">#</th>
+                  <th class="col-move">Blancas</th>
+                  <th class="col-move">Negras</th>
+                </tr>
+              </thead>
+              <tbody id="moves-tbody">
+                <tr class="empty-row">
+                  <td colspan="3">Realiza el primer movimiento para iniciar la planilla algebraica.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- History Navigation -->
+          <div class="history-nav" aria-label="Navegación por jugadas">
+            <button id="btn-nav-start" class="btn btn-ghost btn-xs" title="Posición inicial (Inicio)">⏮</button>
+            <button id="btn-nav-prev" class="btn btn-ghost btn-xs" title="Jugada anterior (←)">◀</button>
+            <button id="btn-nav-next" class="btn btn-ghost btn-xs" title="Jugada siguiente (→)">▶</button>
+            <button id="btn-nav-end" class="btn btn-ghost btn-xs" title="Última jugada (Fin)">⏭</button>
+          </div>
+
+          <!-- FIDE Match Actions -->
+          <div class="match-actions">
+            <button id="btn-offer-draw" class="btn btn-ghost btn-sm" title="Ofrecer tablas al oponente (Art. 9.1 FIDE)">
+              ½ Ofrecer tablas
+            </button>
+            <button id="btn-resign" class="btn btn-danger-ghost btn-sm" title="Abandonar la partida (Art. 5.1.2 FIDE)">
+              ⚑ Abandonar
+            </button>
+          </div>
+
+          <!-- Export Controls -->
+          <div class="export-bar">
+            <button id="btn-copy-pgn" class="btn btn-ghost btn-xs">Copiar PGN</button>
+            <button id="btn-download-pgn" class="btn btn-ghost btn-xs">Descargar .pgn</button>
+            <button id="btn-copy-fen" class="btn btn-ghost btn-xs">Copiar FEN</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <!-- Floating Drag Piece Layer -->
+  <div id="drag-ghost" class="drag-ghost" hidden aria-hidden="true"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
