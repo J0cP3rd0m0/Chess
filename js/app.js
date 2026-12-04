@@ -91,6 +91,7 @@ class ChessApp {
       shareRoomStatus: document.getElementById('share-room-status'),
       shareJoinInput: document.getElementById('share-join-input'),
       btnJoinRoom: document.getElementById('btn-join-room'),
+      btnGoBoardModal: document.getElementById('btn-go-board-modal'),
       btnLeaveRoomModal: document.getElementById('btn-leave-room-modal'),
 
       toast: document.getElementById('toast'),
@@ -199,6 +200,11 @@ class ChessApp {
       this.el.btnNativeShare.hidden = true;
     }
 
+    this.el.btnGoBoardModal.addEventListener('click', () => {
+      this._closeShareModal();
+      this._setMobileTab('board');
+    });
+
     const leaveOnline = () => {
       this.online.disconnect(true);
       this.shareUrl = '';
@@ -272,9 +278,12 @@ class ChessApp {
       // Reset to a fresh match with currently programmed clock settings before hosting
       this._resetLocalGameState(false);
 
-      const { shareUrl, localColor } = await this.online.createRoom(colorChoice);
+      const { shareUrl, localColor } = await this.online.createRoom(colorChoice, {
+        ...this.clock.config,
+      });
       this.shareUrl = shareUrl;
       this.el.shareLinkInput.value = shareUrl;
+      this.el.shareLinkInput.scrollLeft = 0;
 
       // Orient board to host's chosen color
       this._setBoardFlip(localColor === 'b');
@@ -307,18 +316,21 @@ class ChessApp {
     }
   }
 
-  _onPeerConnected({ role }) {
+  _onPeerConnected({ role, firstJoin }) {
     if (role === 'host') {
       const hostColor = this.online.localColor || 'w';
       const guestColor = hostColor === 'w' ? 'b' : 'w';
       const historyMoves = this.engine.history.map((m) => ({
+        ply: m.ply,
         from: m.from,
         to: m.to,
         promotion: m.promotion,
       }));
 
+      // Send authoritative full state so Guest gets instant sync even for moves still flushing in cache
       this.online.send({
-        type: 'sync_init',
+        type: 'sync_state',
+        hostId: this.online.clientId,
         hostColor,
         guestColor,
         clockConfig: { ...this.clock.config },
@@ -327,26 +339,35 @@ class ChessApp {
       });
 
       this._closeShareModal();
-      const sideLabel = hostColor === 'w' ? 'Blancas' : 'Negras';
-      this._showToast(`¡Oponente conectado! Juegas con ${sideLabel}`);
+      this._setMobileTab('board');
+      if (firstJoin) {
+        const sideLabel = hostColor === 'w' ? 'Blancas' : 'Negras';
+        this._showToast(`¡Oponente conectado! Juegas con ${sideLabel}`);
+      }
       this._renderAll();
     }
   }
 
   _handleOnlineMessage(msg) {
     switch (msg.type) {
-      case 'sync_init': {
-        this.online.setLocalColor(msg.guestColor);
-        this._resetLocalGameState(false);
-        this.clockPanel.applyConfig(msg.clockConfig, false);
-        this.clockPanel.setDrawerOpen(false);
+      case 'room_created':
+      case 'sync_state': {
+        const myColor = this.online.localColor || msg.guestColor;
+        const incomingMoves = Array.isArray(msg.historyMoves) ? msg.historyMoves : [];
 
-        if (Array.isArray(msg.historyMoves) && msg.historyMoves.length > 0) {
-          for (const mv of msg.historyMoves) {
-            this.engine.makeMove(mv.from, mv.to, mv.promotion);
+        // Only reset if we don't already have more moves locally (idempotent across room_created + sync_state)
+        if (this.engine.history.length === 0 || incomingMoves.length > this.engine.history.length) {
+          this._resetLocalGameState(false);
+          if (msg.clockConfig) {
+            this.clockPanel.applyConfig(msg.clockConfig, false);
           }
-          this.gameStarted = true;
-          this.viewPly = this.engine.history.length;
+          for (const mv of incomingMoves) {
+            this.engine.makeMove(mv.from, mv.to, mv.promotion || null);
+          }
+          if (incomingMoves.length > 0) {
+            this.gameStarted = true;
+            this.viewPly = this.engine.history.length;
+          }
         }
 
         if (msg.clockSnapshot) {
@@ -359,15 +380,24 @@ class ChessApp {
           }
         }
 
-        this._setBoardFlip(msg.guestColor === 'b');
+        this.clockPanel.setDrawerOpen(false);
+        this._setBoardFlip(myColor === 'b');
         this._closeShareModal();
+        this._setMobileTab('board');
         this._renderAll();
-        const sideLabel = msg.guestColor === 'w' ? 'Blancas' : 'Negras';
-        this._showToast(`Conectado · Juegas con ${sideLabel}`);
+
+        if (msg.type === 'room_created') {
+          const sideLabel = myColor === 'w' ? 'Blancas' : 'Negras';
+          this._showToast(`Conectado a la partida · Juegas con ${sideLabel}`);
+        }
         break;
       }
 
       case 'move': {
+        // Idempotent guard: skip if this ply was already applied via sync_state/replay
+        if (typeof msg.ply === 'number' && msg.ply <= this.engine.history.length) {
+          break;
+        }
         this._commitMove(msg.from, msg.to, msg.promotion || null, false);
         if (typeof msg.whiteMs === 'number' && typeof msg.blackMs === 'number') {
           this.clock.syncRemaining({ whiteMs: msg.whiteMs, blackMs: msg.blackMs });
@@ -686,9 +716,10 @@ class ChessApp {
       this.clock.switchTurn(movedColor, true);
     }
 
-    if (isLocalAction && this.online.isConnected()) {
+    if (isLocalAction && this.online.isActive()) {
       this.online.send({
         type: 'move',
+        ply: this.engine.history.length,
         from,
         to,
         promotion,
@@ -870,7 +901,10 @@ class ChessApp {
     const checkedKing = snap.inCheck ? this.engine.findKing(snap.turn, snap.board) : null;
 
     const localPlayerColor = this.online.isActive() ? this.online.localColor : null;
-    const canInteract = !this.online.isActive() || this.online.isConnected();
+    const canInteract =
+      !this.online.isActive() ||
+      this.online.isConnected() ||
+      (this.online.state === 'waiting' && this.online.localColor === 'w');
 
     this.boardView.renderBoard({
       snapshot: snap,

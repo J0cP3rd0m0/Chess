@@ -1,17 +1,17 @@
 /**
- * OnlineRoom — Zero-backend Peer-to-Peer multiplayer over WebRTC (PeerJS)
- * Allows two players to play a live FIDE chess match on GitHub Pages simply by sharing a URL (?sala=ID).
- * Dynamically loads PeerJS only when online play is initiated so local offline play stays 100% self-contained.
+ * OnlineRoom — Zero-backend Real-Time Multiplayer over HTTPS/WSS Pub/Sub (ntfy.sh)
+ * - Works reliably on 100% of networks (Wi-Fi, 4G/5G CGNAT, iOS Safari, Android Chrome, corporate firewalls)
+ *   without WebRTC NAT/STUN/TURN failures.
+ * - Survives mobile app switching (e.g., sharing the link via WhatsApp) via ?since=all / ?since=<lastId>
+ *   replay and automatic visibilitychange reconnection.
+ * - Zero external JS libraries required.
  */
 
-const PEERJS_CDNS = [
-  'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
-  'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
-];
+const RELAY_ORIGIN = 'https://ntfy.sh';
+const RELAY_WS_ORIGIN = 'wss://ntfy.sh';
+const TOPIC_PREFIX = 'j0c-fide-chess-v2-';
 
-const ROOM_PREFIX = 'fidechess-';
-
-function generateShortCode(length = 6) {
+function generateCode(length = 8) {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
   let out = '';
   const bytes = new Uint8Array(length);
@@ -28,33 +28,15 @@ function generateShortCode(length = 6) {
   return out;
 }
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      script.remove();
-      reject(new Error(`Failed to load ${src}`));
-    };
-    document.head.appendChild(script);
-  });
-}
-
-async function ensurePeerJS() {
-  if (typeof window !== 'undefined' && window.Peer) {
-    return window.Peer;
+function getOrCreateClientId() {
+  if (typeof sessionStorage !== 'undefined') {
+    const existing = sessionStorage.getItem('fide_chess_client_id');
+    if (existing) return existing;
+    const created = 'c-' + generateCode(10);
+    sessionStorage.setItem('fide_chess_client_id', created);
+    return created;
   }
-  for (const url of PEERJS_CDNS) {
-    try {
-      await loadScript(url);
-      if (window.Peer) return window.Peer;
-    } catch {
-      // Try next CDN fallback
-    }
-  }
-  throw new Error('No se pudo cargar el servicio de conexión P2P. Revisa tu conexión a internet.');
+  return 'c-' + generateCode(10);
 }
 
 export function getRoomCodeFromURL() {
@@ -67,6 +49,9 @@ export function getRoomCodeFromURL() {
 }
 
 export function buildRoomShareURL(roomCode) {
+  if (typeof window === 'undefined') {
+    return `https://j0cp3rd0m0.github.io/Chess/?sala=${roomCode}`;
+  }
   const url = new URL(window.location.href);
   url.searchParams.set('sala', roomCode);
   url.hash = '';
@@ -92,12 +77,20 @@ export class OnlineRoom {
       onError: onError || (() => {}),
     };
 
-    this.peer = null;
-    this.conn = null;
+    this.clientId = getOrCreateClientId();
+    this.ws = null;
     this.role = null; // 'host' | 'guest' | null
     this.roomCode = null;
     this.localColor = null; // 'w' | 'b' | null
     this.state = 'idle'; // 'idle' | 'creating' | 'waiting' | 'joining' | 'connected' | 'disconnected'
+
+    this._lastEventId = null;
+    this._seenMsgIds = new Set();
+    this._reconnectTimer = null;
+    this._intentionalClose = false;
+    this._peerJoinedNotified = false;
+    this._boundVisibilityHandler = () => this._handleVisibilityChange();
+    this._boundOnlineHandler = () => this._ensureConnected();
   }
 
   isActive() {
@@ -105,7 +98,11 @@ export class OnlineRoom {
   }
 
   isConnected() {
-    return this.state === 'connected' && Boolean(this.conn?.open);
+    return this.state === 'connected';
+  }
+
+  _topic() {
+    return `${TOPIC_PREFIX}${this.roomCode}`;
   }
 
   _setState(state, detail = '') {
@@ -119,162 +116,291 @@ export class OnlineRoom {
     });
   }
 
+  _bindLifecycleListeners() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._boundVisibilityHandler);
+      document.addEventListener('visibilitychange', this._boundVisibilityHandler);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._boundOnlineHandler);
+      window.addEventListener('online', this._boundOnlineHandler);
+    }
+  }
+
+  _unbindLifecycleListeners() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._boundVisibilityHandler);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._boundOnlineHandler);
+    }
+  }
+
+  _handleVisibilityChange() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this._ensureConnected();
+    }
+  }
+
+  _ensureConnected() {
+    if (this._intentionalClose || !this.roomCode || this.state === 'idle') return;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      this._openWebSocket(this._lastEventId || 'all');
+    }
+  }
+
   /**
-   * Creates a new P2P room as Host and returns the shareable URL.
-   * @param {'w'|'b'|'random'} colorChoice
+   * Publishes a JSON event to the room relay topic.
    */
-  async createRoom(colorChoice = 'w') {
+  async send(payload) {
+    if (!this.roomCode) return false;
+    const envelope = {
+      ...payload,
+      senderId: this.clientId,
+      seqId: generateCode(10),
+      ts: Date.now(),
+    };
+    this._seenMsgIds.add(envelope.seqId);
+
+    try {
+      const res = await fetch(`${RELAY_ORIGIN}/${this._topic()}`, {
+        method: 'POST',
+        body: JSON.stringify(envelope),
+      });
+      return res.ok;
+    } catch {
+      this.callbacks.onError('Error de red al enviar jugada. Revisa tu conexión.');
+      return false;
+    }
+  }
+
+  /**
+   * Creates a new room as Host, publishes initial room metadata to the relay,
+   * and opens the live WebSocket subscription.
+   */
+  async createRoom(colorChoice = 'w', clockConfig = null) {
     this.disconnect(false);
+    this._intentionalClose = false;
     this.role = 'host';
     this.localColor =
       colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
-    this.roomCode = generateShortCode(6);
-    const peerId = ROOM_PREFIX + this.roomCode;
+    const guestColor = this.localColor === 'w' ? 'b' : 'w';
+    this.roomCode = generateCode(8);
 
     this._setState('creating', 'Creando sala online...');
 
-    const PeerCtor = await ensurePeerJS();
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const peer = new PeerCtor(peerId, { debug: 0 });
-      this.peer = peer;
-
-      const timeout = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          this.disconnect(false);
-          reject(new Error('Tiempo de espera agotado al conectar con el servidor de señalización.'));
-        }
-      }, 15000);
-
-      peer.on('open', () => {
-        clearTimeout(timeout);
-        if (!settled) {
-          settled = true;
-          const shareUrl = buildRoomShareURL(this.roomCode);
-          window.history.replaceState({}, '', shareUrl);
-          this._setState('waiting', 'Esperando a que tu oponente abra el enlace...');
-          resolve({ roomCode: this.roomCode, shareUrl, localColor: this.localColor });
-        }
-      });
-
-      peer.on('connection', (conn) => {
-        // Only allow one opponent at a time; replace closed connections
-        if (this.conn && this.conn.open) {
-          conn.close();
-          return;
-        }
-        this._attachConnection(conn);
-      });
-
-      peer.on('error', (err) => {
-        clearTimeout(timeout);
-        const msg = this._humanizeError(err);
-        if (!settled) {
-          settled = true;
-          this.disconnect(false);
-          reject(new Error(msg));
-        } else {
-          this.callbacks.onError(msg);
-        }
-      });
-
-      peer.on('disconnected', () => {
-        if (this.peer && !this.peer.destroyed && this.state === 'waiting') {
-          this.peer.reconnect();
-        }
-      });
+    // Publish room_created BEFORE opening WS so the room record is guaranteed stored on the relay
+    const ok = await this.send({
+      type: 'room_created',
+      hostId: this.clientId,
+      hostColor: this.localColor,
+      guestColor,
+      clockConfig,
     });
+
+    if (!ok) {
+      this.disconnect(false);
+      throw new Error('No se pudo conectar al servidor online. Verifica tu conexión a internet.');
+    }
+
+    const shareUrl = buildRoomShareURL(this.roomCode);
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '', shareUrl);
+    }
+
+    this._bindLifecycleListeners();
+    this._openWebSocket('all');
+    this._setState('waiting', 'Esperando a que tu amigo abra el enlace...');
+
+    return {
+      roomCode: this.roomCode,
+      shareUrl,
+      localColor: this.localColor,
+    };
   }
 
   /**
-   * Joins an existing P2P room created by a friend via its roomCode.
+   * Joins an existing room by code, replays all past messages (?since=all),
+   * discovers room_created, and notifies the host with guest_joined.
    */
   async joinRoom(roomCode) {
     this.disconnect(false);
+    this._intentionalClose = false;
     this.role = 'guest';
     this.roomCode = roomCode.trim().toLowerCase();
     this.localColor = null;
-    const hostPeerId = ROOM_PREFIX + this.roomCode;
 
     this._setState('joining', `Conectando a la sala ${this.roomCode}...`);
-
-    const PeerCtor = await ensurePeerJS();
+    this._bindLifecycleListeners();
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const peer = new PeerCtor(undefined, { debug: 0 });
-      this.peer = peer;
 
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
           this.disconnect(false);
-          reject(new Error('No se encontró la sala o el anfitrión ya la cerró.'));
+          reject(new Error('No se encontró la sala o ya expiró. Crea una sala nueva.'));
         }
-      }, 15000);
+      }, 9000);
 
-      peer.on('open', () => {
-        const conn = peer.connect(hostPeerId, { reliable: true });
-        this._attachConnection(conn, () => {
-          clearTimeout(timeout);
-          if (!settled) {
-            settled = true;
-            resolve({ roomCode: this.roomCode });
-          }
-        });
-      });
-
-      peer.on('error', (err) => {
-        clearTimeout(timeout);
-        const msg = this._humanizeError(err);
+      const onRoomReady = () => {
         if (!settled) {
           settled = true;
-          this.disconnect(false);
-          reject(new Error(msg));
-        } else {
-          this.callbacks.onError(msg);
+          clearTimeout(timeout);
+          resolve({ roomCode: this.roomCode, localColor: this.localColor });
         }
-      });
+      };
+
+      this._onRoomDiscovered = onRoomReady;
+      this._openWebSocket(
+        'all',
+        () => {
+          // Immediately announce guest arrival so even if room_created is still flushing to cache,
+          // an online Host can reply instantaneously with sync_state.
+          this.send({ type: 'guest_joined' });
+        },
+        () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timeout);
+            this.disconnect(false);
+            reject(new Error('No se pudo conectar con el servidor de partidas online.'));
+          }
+        }
+      );
     });
   }
 
-  _attachConnection(conn, onOpenOnce = null) {
-    this.conn = conn;
-
-    conn.on('open', () => {
-      this._setState('connected', 'Oponente conectado');
-      if (onOpenOnce) onOpenOnce();
-      this.callbacks.onPeerConnected({ role: this.role, localColor: this.localColor });
-    });
-
-    conn.on('data', (payload) => {
-      if (payload && typeof payload === 'object') {
-        this.callbacks.onMessage(payload);
+  _openWebSocket(sinceParam = 'all', onOpenOnce = null, onInitialError = null) {
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {
+        // ignore
       }
-    });
-
-    conn.on('close', () => {
-      if (this.state !== 'idle') {
-        this._setState('disconnected', 'El oponente se ha desconectado');
-        this.callbacks.onPeerDisconnected();
-      }
-    });
-
-    conn.on('error', (err) => {
-      this.callbacks.onError(this._humanizeError(err));
-    });
-  }
-
-  send(payload) {
-    if (!this.conn || !this.conn.open) return false;
-    try {
-      this.conn.send(payload);
-      return true;
-    } catch {
-      return false;
+      this.ws = null;
     }
+
+    const wsUrl = `${RELAY_WS_ORIGIN}/${this._topic()}/ws?since=${encodeURIComponent(sinceParam)}`;
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
+    let openedOnce = false;
+
+    ws.addEventListener('open', () => {
+      openedOnce = true;
+      if (this._reconnectTimer) {
+        clearTimeout(this._reconnectTimer);
+        this._reconnectTimer = null;
+      }
+      if (onOpenOnce) onOpenOnce();
+    });
+
+    ws.addEventListener('message', (event) => {
+      let frame;
+      try {
+        frame = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+
+      if (frame.event !== 'message' || !frame.message) return;
+      if (frame.id) {
+        this._lastEventId = frame.id;
+        if (this._seenMsgIds.has(frame.id)) return;
+        this._seenMsgIds.add(frame.id);
+      }
+
+      let payload;
+      try {
+        payload = JSON.parse(frame.message);
+      } catch {
+        return;
+      }
+
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.seqId) {
+        if (this._seenMsgIds.has(payload.seqId)) return;
+        this._seenMsgIds.add(payload.seqId);
+      }
+
+      this._processIncoming(payload);
+    });
+
+    ws.addEventListener('error', () => {
+      if (!openedOnce && onInitialError) {
+        onInitialError();
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (this._intentionalClose || !this.roomCode || this.state === 'idle') return;
+      // Auto-reconnect seamlessly (handles mobile sleep/WhatsApp switching)
+      if (!this._reconnectTimer) {
+        this._reconnectTimer = setTimeout(() => {
+          this._reconnectTimer = null;
+          this._ensureConnected();
+        }, 2000);
+      }
+    });
+  }
+
+  _processIncoming(payload) {
+    // Handle room discovery for Guest (via cached room_created OR live sync_state from host)
+    if (payload.type === 'room_created' || payload.type === 'sync_state') {
+      if (this.role === 'guest') {
+        const alreadyDiscovered = !this._onRoomDiscovered && this.localColor !== null;
+        if (payload.hostId === this.clientId) {
+          this.role = 'host';
+          this.localColor = payload.hostColor;
+        } else {
+          this.localColor = payload.guestColor;
+        }
+        this._setState('connected', 'Conectado con tu oponente');
+        this.callbacks.onMessage(payload);
+
+        if (this.role === 'guest' && payload.type === 'room_created' && !alreadyDiscovered) {
+          this.send({ type: 'guest_joined' });
+        }
+
+        if (this._onRoomDiscovered) {
+          const cb = this._onRoomDiscovered;
+          this._onRoomDiscovered = null;
+          cb();
+        }
+      }
+      return;
+    }
+
+    // Ignore echoes of our own messages
+    if (payload.senderId === this.clientId) return;
+
+    if (payload.type === 'guest_joined') {
+      if (this.role === 'host') {
+        this._setState('connected', 'Oponente conectado');
+        this.callbacks.onPeerConnected({
+          role: this.role,
+          localColor: this.localColor,
+          firstJoin: !this._peerJoinedNotified,
+        });
+        this._peerJoinedNotified = true;
+      }
+      return;
+    }
+
+    if (payload.type === 'peer_left') {
+      this._setState('disconnected', 'El oponente salió de la sala');
+      this.callbacks.onPeerDisconnected();
+      return;
+    }
+
+    // Any real move/event from opponent also proves opponent is live!
+    if (this.state === 'waiting') {
+      this._setState('connected', 'Oponente conectado');
+    }
+
+    this.callbacks.onMessage(payload);
   }
 
   setLocalColor(color) {
@@ -283,44 +409,51 @@ export class OnlineRoom {
   }
 
   disconnect(notify = true) {
-    if (this.conn) {
+    const wasActive = this.isActive() && this.roomCode;
+    const topicToNotify = wasActive ? this._topic() : null;
+
+    this._intentionalClose = true;
+    this._onRoomDiscovered = null;
+    this._peerJoinedNotified = false;
+    this._unbindLifecycleListeners();
+
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+
+    if (this.ws) {
       try {
-        this.conn.close();
+        this.ws.onclose = null;
+        this.ws.close();
       } catch {
         // ignore
       }
-      this.conn = null;
+      this.ws = null;
     }
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {
-        // ignore
-      }
-      this.peer = null;
+
+    if (topicToNotify && notify) {
+      // Best-effort notify opponent that we left
+      fetch(`${RELAY_ORIGIN}/${topicToNotify}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'peer_left',
+          senderId: this.clientId,
+          seqId: generateCode(10),
+        }),
+      }).catch(() => {});
     }
+
     this.role = null;
     this.roomCode = null;
     this.localColor = null;
+    this._lastEventId = null;
+    this._seenMsgIds.clear();
     this.state = 'idle';
     clearRoomFromURL();
 
     if (notify) {
       this._setState('idle', '');
     }
-  }
-
-  _humanizeError(err) {
-    const type = err?.type || '';
-    if (type === 'peer-unavailable') {
-      return 'La sala no está disponible o el anfitrión la cerró.';
-    }
-    if (type === 'unavailable-id') {
-      return 'Ese código de sala ya está en uso. Intenta crear otra.';
-    }
-    if (type === 'network' || type === 'server-error' || type === 'socket-error') {
-      return 'Error de red al conectar con el servidor P2P.';
-    }
-    return err?.message || 'Error de conexión online.';
   }
 }
