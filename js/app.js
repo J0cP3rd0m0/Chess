@@ -1,8 +1,8 @@
 /**
  * Main Frontend Controller — Ajedrez FIDE Internacional
  * Connects the FIDE rules engine, handcrafted wooden SVG pieces,
- * programmable FIDE chess clock, move-by-move algebraic scoresheet,
- * and pointer drag-and-drop / click-to-move interaction.
+ * programmable FIDE chess clock (synced across player bars & sidebar),
+ * move-by-move algebraic scoresheet, and drag-and-drop / click-to-move interaction.
  */
 
 import { ChessEngine, FILES, RANKS } from './chess-engine.js';
@@ -26,6 +26,7 @@ class ChessApp {
     this.selectedPresetId = 'rapid-15-10';
     this.gameStarted = false; // True after first move or manual clock start
     this.gameoverDismissed = false;
+    this.lastClockState = null;
 
     // Pointer drag state
     this.dragState = null;
@@ -34,7 +35,10 @@ class ChessApp {
     injectPieceSVGDefs();
 
     this.clock = new ChessClock({
-      onTick: (state) => this._renderClockState(state),
+      onTick: (state) => {
+        this.lastClockState = state;
+        this._renderClockState(state);
+      },
       onFlagFall: (flaggedColor) => this._handleFlagFall(flaggedColor),
     });
 
@@ -53,9 +57,11 @@ class ChessApp {
       notationLangLabel: document.getElementById('notation-lang-label'),
       btnFlip: document.getElementById('btn-flip'),
       btnSound: document.getElementById('btn-sound'),
+      soundIcon: document.getElementById('sound-icon'),
+      soundLabel: document.getElementById('sound-label'),
       btnNewGame: document.getElementById('btn-new-game'),
 
-      // Player bars
+      // Player bars + integrated Chess.com-style bar clocks
       barTop: document.getElementById('player-bar-top'),
       barBottom: document.getElementById('player-bar-bottom'),
       swatchTop: document.getElementById('swatch-top'),
@@ -68,6 +74,10 @@ class ChessApp {
       capturedBottom: document.getElementById('captured-bottom'),
       advTop: document.getElementById('adv-top'),
       advBottom: document.getElementById('adv-bottom'),
+      barClockTop: document.getElementById('bar-clock-top'),
+      barClockBottom: document.getElementById('bar-clock-bottom'),
+      barClockTimeTop: document.getElementById('bar-clock-time-top'),
+      barClockTimeBottom: document.getElementById('bar-clock-time-bottom'),
 
       // Review banner
       reviewBanner: document.getElementById('review-banner'),
@@ -85,7 +95,7 @@ class ChessApp {
       btnGameoverPgn: document.getElementById('btn-gameover-pgn'),
       btnGameoverNew: document.getElementById('btn-gameover-new'),
 
-      // Clock
+      // Sidebar Clock Panel
       clockModeBadge: document.getElementById('clock-mode-badge'),
       btnClockStart: document.getElementById('btn-clock-start'),
       btnClockPause: document.getElementById('btn-clock-pause'),
@@ -177,18 +187,22 @@ class ChessApp {
   }
 
   _bindEvents() {
-    // Header controls
+    // Left rail / global controls
     this.el.btnFlip.addEventListener('click', () => {
       this.flipped = !this.flipped;
       this._renderBoard();
       this._renderPlayerBars();
+      if (this.lastClockState) {
+        this._renderClockState(this.lastClockState);
+      }
     });
 
     this.el.btnSound.addEventListener('click', () => {
       const next = !this.sound.enabled;
       this.sound.setEnabled(next);
       this.el.btnSound.setAttribute('aria-pressed', String(next));
-      this.el.btnSound.textContent = next ? '🔊 Sonido' : '🔇 Silencio';
+      this.el.soundIcon.textContent = next ? '🔊' : '🔇';
+      this.el.soundLabel.textContent = next ? 'Sonido: Sí' : 'Sonido: No';
     });
 
     this.el.btnNotationLang.addEventListener('click', () => {
@@ -234,6 +248,9 @@ class ChessApp {
       const isHidden = this.el.clockConfigDrawer.hidden;
       this.el.clockConfigDrawer.hidden = !isHidden;
       this.el.btnToggleClockConfig.setAttribute('aria-expanded', String(isHidden));
+      if (isHidden) {
+        this.el.clockConfigDrawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     });
 
     this.el.inputClockMode.addEventListener('change', () => {
@@ -388,7 +405,7 @@ class ChessApp {
       const modeName = cfg.mode === 'delay' ? 'Delay' : 'Fischer';
       const prefix = cfg.mode === 'delay' ? 'd' : '+';
       if (cfg.whiteMinutes === cfg.blackMinutes && cfg.whiteIncrement === cfg.blackIncrement) {
-        this.el.clockModeBadge.textContent = `${cfg.whiteMinutes}${prefix}${cfg.whiteIncrement} ${modeName}`;
+        this.el.clockModeBadge.textContent = `${cfg.whiteMinutes} ${prefix} ${cfg.whiteIncrement} · ${modeName}`;
       } else {
         this.el.clockModeBadge.textContent = `Asimétrico · ${modeName}`;
       }
@@ -479,7 +496,6 @@ class ChessApp {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.pendingPromotion) return;
 
-    // If user is inspecting past moves, jump back to live position gently
     if (!this._isViewingLive()) {
       this._goToPly(this.engine.history.length);
       return;
@@ -490,7 +506,6 @@ class ChessApp {
     const sq = this._getSquareFromPoint(e.clientX, e.clientY);
     if (!sq) return;
 
-    // Check if clicking directly on a legal target for the already selected piece
     if (this.selectedSquare) {
       const targetMove = this.legalTargets.find(
         (m) => m.to.row === sq.row && m.to.col === sq.col
@@ -503,7 +518,6 @@ class ChessApp {
 
     const piece = this.engine.board[sq.row][sq.col];
     if (piece && piece.color === this.engine.turn) {
-      // If clicking the exact same already-selected square, prepare toggle-off if no drag occurs
       const wasSelected =
         this.selectedSquare &&
         this.selectedSquare.row === sq.row &&
@@ -572,10 +586,8 @@ class ChessApp {
           return;
         }
       }
-      // Dropped outside legal square: keep selected for easy click-to-move
       this._renderBoard();
     } else if (ds.wasSelected) {
-      // Clicked same piece without dragging -> deselect
       this.selectedSquare = null;
       this.legalTargets = [];
       this._renderBoard();
@@ -638,19 +650,15 @@ class ChessApp {
     this.legalTargets = [];
     this.viewPly = this.engine.history.length;
 
-    // Start / switch FIDE clock
     if (wasFirstMove) {
       this.gameStarted = true;
       this._collapseClockConfig();
       this._syncClockLockState();
-      // On White's first move (when clock wasn't manually started beforehand), start Black's clock
-      // without giving White extra increment unless clock was already ticking for White.
       this.clock.switchTurn(movedColor, this.clock.running);
     } else if (this.engine.status === 'playing') {
       this.clock.switchTurn(movedColor, true);
     }
 
-    // Play appropriate wooden sound
     if (this.engine.status !== 'playing') {
       this.sound.playGameEnd();
     } else if (record.isCheck) {
@@ -721,6 +729,9 @@ class ChessApp {
     this._renderFideAlerts();
     this._renderReviewBanner();
     this._syncClockLockState();
+    if (this.lastClockState) {
+      this._renderClockState(this.lastClockState);
+    }
   }
 
   _renderStatusPill() {
@@ -770,7 +781,6 @@ class ChessApp {
         sqEl.setAttribute('role', 'gridcell');
         sqEl.setAttribute('aria-label', `${FILES[col]}${RANKS[row]}`);
 
-        // Coordinates along left edge and bottom edge
         if (visualCol === 0) {
           const rankEl = document.createElement('span');
           rankEl.className = 'coord coord-rank';
@@ -784,7 +794,6 @@ class ChessApp {
           sqEl.appendChild(fileEl);
         }
 
-        // Last move highlight
         if (
           lastMove &&
           ((lastMove.from.row === row && lastMove.from.col === col) ||
@@ -793,7 +802,6 @@ class ChessApp {
           sqEl.classList.add('is-last-move');
         }
 
-        // Selected square highlight
         if (
           isLive &&
           this.selectedSquare &&
@@ -803,12 +811,10 @@ class ChessApp {
           sqEl.classList.add('is-selected');
         }
 
-        // King in check highlight
         if (checkedKing && checkedKing.row === row && checkedKing.col === col) {
           sqEl.classList.add('is-check');
         }
 
-        // Legal target indicators
         if (isLive && this.legalTargets.length > 0) {
           const legalMatch = this.legalTargets.find((m) => m.to.row === row && m.to.col === col);
           if (legalMatch) {
@@ -820,7 +826,6 @@ class ChessApp {
           }
         }
 
-        // Wooden SVG Piece
         const piece = snap.board[row][col];
         if (piece) {
           if (isLive && this.engine.status === 'playing' && piece.color === this.engine.turn) {
@@ -844,12 +849,15 @@ class ChessApp {
     const snap = this.engine.getSnapshotAt(this.viewPly);
     const isPlaying = this.engine.status === 'playing';
 
-    const updateBar = (barEl, swatchEl, nameEl, badgeEl, capEl, advEl, color) => {
-      swatchEl.className = `wood-swatch ${color === 'w' ? 'swatch-light' : 'swatch-dark'}`;
+    const updateBar = (swatchEl, nameEl, badgeEl, capEl, advEl, barClockEl, color) => {
+      swatchEl.className = `player-avatar ${color === 'w' ? 'avatar-light' : 'avatar-dark'}`;
+      swatchEl.textContent = color === 'w' ? '♔' : '♚';
       nameEl.textContent = color === 'w' ? 'Blancas' : 'Negras';
       const isTurn = isPlaying && snap.turn === color;
       badgeEl.hidden = !isTurn;
-      barEl.classList.toggle('active-player', isTurn);
+
+      barClockEl.classList.toggle('bar-clock-light', color === 'w');
+      barClockEl.classList.toggle('bar-clock-dark', color === 'b');
 
       const capturedList = color === 'w' ? mat.capturedByWhite : mat.capturedByBlack;
       const capturedColor = color === 'w' ? 'b' : 'w';
@@ -860,38 +868,45 @@ class ChessApp {
     };
 
     updateBar(
-      this.el.barTop,
       this.el.swatchTop,
       this.el.nameTop,
       this.el.turnBadgeTop,
       this.el.capturedTop,
       this.el.advTop,
+      this.el.barClockTop,
       topColor
     );
 
     updateBar(
-      this.el.barBottom,
       this.el.swatchBottom,
       this.el.nameBottom,
       this.el.turnBadgeBottom,
       this.el.capturedBottom,
       this.el.advBottom,
+      this.el.barClockBottom,
       bottomColor
     );
   }
 
   _renderClockState(state) {
     const isUnlimited = state.mode === 'unlimited';
-    this.el.clockTimeW.textContent = formatClockTime(state.whiteMs, isUnlimited);
-    this.el.clockTimeB.textContent = formatClockTime(state.blackMs, isUnlimited);
+    const wFormatted = formatClockTime(state.whiteMs, isUnlimited);
+    const bFormatted = formatClockTime(state.blackMs, isUnlimited);
 
-    const applyClockFace = (cardEl, delayEl, color, ms) => {
+    // Update sidebar clocks
+    this.el.clockTimeW.textContent = wFormatted;
+    this.el.clockTimeB.textContent = bFormatted;
+
+    const applyClockClasses = (el, color, ms) => {
       const isActive = state.activeColor === color && state.running && !state.paused;
-      cardEl.classList.toggle('is-active', isActive);
-      cardEl.classList.toggle('is-flagged', state.flagged === color);
-      cardEl.classList.toggle('is-low', !isUnlimited && ms > 0 && ms <= 60000 && ms > 20000);
-      cardEl.classList.toggle('is-critical', !isUnlimited && ms > 0 && ms <= 20000);
+      el.classList.toggle('is-active', isActive);
+      el.classList.toggle('is-flagged', state.flagged === color);
+      el.classList.toggle('is-low', !isUnlimited && ms > 0 && ms <= 60000 && ms > 20000);
+      el.classList.toggle('is-critical', !isUnlimited && ms > 0 && ms <= 20000);
+      return isActive;
+    };
 
+    const updateDelayText = (delayEl, color, isActive) => {
       if (state.mode === 'delay' && isActive && state.delayRemainingMs > 0) {
         delayEl.textContent = `Retardo: ${(state.delayRemainingMs / 1000).toFixed(1)}s`;
       } else if (state.paused && state.activeColor === color) {
@@ -903,8 +918,24 @@ class ChessApp {
       }
     };
 
-    applyClockFace(this.el.clockCardW, this.el.clockDelayW, 'w', state.whiteMs);
-    applyClockFace(this.el.clockCardB, this.el.clockDelayB, 'b', state.blackMs);
+    const wActive = applyClockClasses(this.el.clockCardW, 'w', state.whiteMs);
+    const bActive = applyClockClasses(this.el.clockCardB, 'b', state.blackMs);
+    updateDelayText(this.el.clockDelayW, 'w', wActive);
+    updateDelayText(this.el.clockDelayB, 'b', bActive);
+
+    // Sync Chess.com-style player-bar clocks (respecting board flip)
+    const topColor = this.flipped ? 'w' : 'b';
+    const bottomColor = this.flipped ? 'b' : 'w';
+
+    this.el.barClockTimeTop.textContent = topColor === 'w' ? wFormatted : bFormatted;
+    this.el.barClockTimeBottom.textContent = bottomColor === 'w' ? wFormatted : bFormatted;
+
+    applyClockClasses(this.el.barClockTop, topColor, topColor === 'w' ? state.whiteMs : state.blackMs);
+    applyClockClasses(
+      this.el.barClockBottom,
+      bottomColor,
+      bottomColor === 'w' ? state.whiteMs : state.blackMs
+    );
 
     this.el.btnClockPause.textContent = state.paused ? '▶ Reanudar' : '⏸ Pausar';
   }
@@ -920,7 +951,7 @@ class ChessApp {
 
     if (totalMoves === 0) {
       this.el.movesTbody.innerHTML =
-        '<tr class="empty-row"><td colspan="3">Realiza el primer movimiento para iniciar la planilla algebraica.</td></tr>';
+        '<tr class="empty-row"><td colspan="3">Mueve una pieza blanca para comenzar la partida y registrar la planilla.</td></tr>';
     } else {
       const rows = [];
       for (let i = 0; i < totalMoves; i += 2) {
@@ -953,7 +984,6 @@ class ChessApp {
         });
       }
 
-      // Auto-scroll to active/latest move
       const activeBtn = this.el.movesTbody.querySelector('.move-cell-btn.active-ply');
       if (activeBtn) {
         activeBtn.scrollIntoView({ block: 'nearest' });
@@ -962,13 +992,11 @@ class ChessApp {
       }
     }
 
-    // Navigation button states
     this.el.btnNavStart.disabled = this.viewPly === 0;
     this.el.btnNavPrev.disabled = this.viewPly === 0;
     this.el.btnNavNext.disabled = this.viewPly >= totalMoves;
     this.el.btnNavEnd.disabled = this.viewPly >= totalMoves;
 
-    // Match action buttons
     const playing = this.engine.status === 'playing';
     this.el.btnOfferDraw.disabled = !playing || Boolean(this.engine.drawOfferBy);
     this.el.btnResign.disabled = !playing;
@@ -1010,17 +1038,10 @@ class ChessApp {
 
   /* ---------- Export Helpers ---------- */
 
-  _getPGN() {
-    return this.engine.exportPGN({
-      timeControl: this.clock.getTimeControlPGN(),
-      lang: this.notationLang === 'es' ? 'es' : 'intl',
-    });
-  }
-
   async _copyPGN() {
     const pgn = this.engine.exportPGN({
       timeControl: this.clock.getTimeControlPGN(),
-      lang: 'intl', // Standard FIDE PGN uses international algebraic notation
+      lang: 'intl',
     });
     try {
       await navigator.clipboard.writeText(pgn);
