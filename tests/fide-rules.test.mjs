@@ -242,11 +242,21 @@ test('Wooden SVG pieces, FIDE Clock programming, PGN export, and HTML DOM bindin
   const pgn = e.exportPGN({ timeControl: '900+10', lang: 'intl' });
   assert.ok(pgn.includes('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0'));
 
-  // Verify every DOM ID referenced in js/app.js exists in index.html
+  // Verify every DOM ID referenced across ALL modular UI files exists in index.html
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const appSrc = fs.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
-  const ids = [...appSrc.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
-  assert.ok(ids.length > 40, 'Expected DOM bindings to be scanned');
-  const missing = ids.filter((id) => !html.includes(`id="${id}"`));
+  const uiFiles = [
+    '../js/app.js',
+    '../js/ui/board-view.js',
+    '../js/ui/clock-panel.js',
+    '../js/ui/notation-panel.js',
+  ];
+  const allIds = [];
+  for (const rel of uiFiles) {
+    const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const ids = [...src.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+    allIds.push(...ids);
+  }
+  assert.ok(allIds.length > 50, 'Expected DOM bindings across modular UI files to be scanned');
+  const missing = allIds.filter((id) => !html.includes(`id="${id}"`));
   assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
 });

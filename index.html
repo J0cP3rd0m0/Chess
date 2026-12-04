@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#262522" />
   <title>Ajedrez FIDE Internacional · Tablero, Reloj y Planilla</title>
   <meta name="description" content="Tablero de ajedrez reglamentario FIDE con piezas de madera, tablero blanco y negro, reloj programable y nomenclatura algebraica movimiento a movimiento." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -10,9 +11,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
-<body>
+<body data-mobile-tab="board">
   <div class="chesscom-shell">
-    <!-- Left Navigation Rail (Chess.com style) -->
+    <!-- Desktop Left Navigation Rail (hidden on mobile <= 900px) -->
     <nav class="left-rail" aria-label="Navegación principal">
       <div class="rail-brand" title="Ajedrez FIDE Internacional">
         <span class="rail-logo-icon" aria-hidden="true">♟</span>
@@ -20,27 +21,27 @@
       </div>
 
       <div class="rail-menu">
-        <button id="btn-new-game" class="rail-item rail-item-primary" title="Iniciar una nueva partida">
+        <button id="btn-new-game" class="rail-item rail-item-primary" type="button" title="Iniciar una nueva partida">
           <span class="rail-icon" aria-hidden="true">＋</span>
           <span class="rail-label">Nueva partida</span>
         </button>
 
-        <button id="btn-toggle-clock-config" class="rail-item" aria-expanded="true" title="Programar los tiempos del reloj antes del juego">
+        <button id="btn-toggle-clock-config" class="rail-item" type="button" aria-expanded="true" title="Programar los tiempos del reloj antes del juego">
           <span class="rail-icon" aria-hidden="true">⏱</span>
           <span class="rail-label">Programar reloj</span>
         </button>
 
-        <button id="btn-flip" class="rail-item" title="Girar el tablero 180°">
+        <button id="btn-flip" class="rail-item" type="button" title="Girar el tablero 180°">
           <span class="rail-icon" aria-hidden="true">⇅</span>
           <span class="rail-label">Girar tablero</span>
         </button>
 
-        <button id="btn-notation-lang" class="rail-item" title="Cambiar idioma de la nomenclatura algebraica (Español / FIDE Internacional)">
+        <button id="btn-notation-lang" class="rail-item" type="button" title="Cambiar idioma de la nomenclatura algebraica (Español / FIDE Internacional)">
           <span class="rail-icon" aria-hidden="true">Aa</span>
           <span class="rail-label">Notación: <strong id="notation-lang-label">ES</strong></span>
         </button>
 
-        <button id="btn-sound" class="rail-item" aria-pressed="true" title="Activar o silenciar sonido de madera">
+        <button id="btn-sound" class="rail-item" type="button" aria-pressed="true" title="Activar o silenciar sonido de madera">
           <span class="rail-icon" id="sound-icon" aria-hidden="true">🔊</span>
           <span class="rail-label" id="sound-label">Sonido: Sí</span>
         </button>
@@ -52,18 +53,46 @@
       </div>
     </nav>
 
-    <!-- Main Workspace (Board Arena + Right Game Sidebar) -->
+    <!-- Mobile Top Header (visible on <= 900px) -->
+    <header class="mobile-topbar" aria-label="Barra superior móvil">
+      <div class="mobile-brand">
+        <span class="rail-logo-icon sm" aria-hidden="true">♟</span>
+        <span class="mobile-brand-text">Chess<span class="rail-logo-dot">.FIDE</span></span>
+      </div>
+
+      <div id="mobile-status-pill" class="mobile-status-pill" role="status" aria-live="polite">
+        <span class="status-dot dot-white"></span>
+        <span id="mobile-status-text">Blancas</span>
+      </div>
+
+      <div class="mobile-top-actions">
+        <button id="btn-mobile-lang" class="icon-btn" type="button" title="Cambiar notación ES / FIDE">ES</button>
+        <button id="btn-mobile-flip" class="icon-btn" type="button" title="Girar tablero" aria-label="Girar tablero">⇅</button>
+        <button id="btn-mobile-sound" class="icon-btn" type="button" title="Sonido" aria-label="Activar o silenciar sonido" aria-pressed="true">🔊</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace (Board Arena + Right Game Sidebar / Mobile Sheets) -->
     <main class="workspace">
       <!-- Center Chessboard Column -->
       <section class="board-column" aria-label="Tablero de ajedrez">
-        <!-- Top Player Bar (Opponent / Black by default) -->
+        <!-- Mobile Horizontal Live Move Strip (Chess.com Mobile signature) -->
+        <div class="mobile-move-bar" aria-label="Últimas jugadas">
+          <button id="btn-mobile-prev" class="strip-nav-btn" type="button" title="Jugada anterior" aria-label="Jugada anterior">◀</button>
+          <div id="mobile-move-strip" class="mobile-move-strip">
+            <span class="mobile-strip-placeholder">Planilla lista · Mueve Blancas</span>
+          </div>
+          <button id="btn-mobile-next" class="strip-nav-btn" type="button" title="Jugada siguiente" aria-label="Jugada siguiente">▶</button>
+        </div>
+
+        <!-- Top Player Bar (Black by default) -->
         <div id="player-bar-top" class="player-bar">
           <div class="player-left">
             <div class="player-avatar avatar-dark" id="swatch-top" aria-hidden="true">♚</div>
             <div class="player-meta">
               <div class="player-name-row">
                 <span class="player-name" id="name-top">Negras</span>
-                <span class="turn-pill" id="turn-badge-top" hidden>Tu turno</span>
+                <span class="turn-pill" id="turn-badge-top" hidden>En turno</span>
               </div>
               <div class="captured-strip">
                 <div class="captured-pieces" id="captured-top" aria-label="Piezas capturadas"></div>
@@ -81,13 +110,13 @@
         <!-- History Review Banner -->
         <div id="review-banner" class="review-banner" hidden>
           <span id="review-banner-text">Revisando posición anterior</span>
-          <button id="btn-return-live" class="btn btn-xs btn-green">Volver en vivo</button>
+          <button id="btn-return-live" class="btn btn-xs btn-green" type="button">Volver en vivo</button>
         </div>
 
-        <!-- Board Wrapper (Clean Chess.com style, strict Black & White squares) -->
+        <!-- Board Wrapper (Clean borderless Chess.com proportions, strict Black & White squares) -->
         <div class="board-wrapper">
           <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez 8 por 8">
-            <!-- 64 squares injected dynamically by app.js -->
+            <!-- 64 squares injected dynamically -->
           </div>
 
           <!-- Pawn Promotion Modal Overlay -->
@@ -106,10 +135,10 @@
               <h2 id="gameover-title">Jaque Mate</h2>
               <p id="gameover-reason" class="gameover-reason"></p>
               <div class="gameover-actions">
-                <button id="btn-gameover-new" class="btn btn-green btn-block">Nueva partida</button>
+                <button id="btn-gameover-new" class="btn btn-green btn-block" type="button">Nueva partida</button>
                 <div class="gameover-secondary-row">
-                  <button id="btn-gameover-inspect" class="btn btn-dark">Ver tablero</button>
-                  <button id="btn-gameover-pgn" class="btn btn-dark">Descargar PGN</button>
+                  <button id="btn-gameover-inspect" class="btn btn-dark" type="button">Ver tablero</button>
+                  <button id="btn-gameover-pgn" class="btn btn-dark" type="button">Descargar PGN</button>
                 </div>
               </div>
             </div>
@@ -139,7 +168,7 @@
         </div>
       </section>
 
-      <!-- Right Sidebar (Chess.com Play / Game Panel) -->
+      <!-- Right Sidebar (Desktop: always visible; Mobile: displayed as Clock or Scoresheet tab) -->
       <aside class="right-sidebar" aria-label="Panel de control, reloj y planilla">
         <!-- Sidebar Status Header -->
         <div class="sidebar-header">
@@ -160,10 +189,10 @@
               <span id="clock-mode-badge" class="clock-mode-title">15 + 10 · Fischer</span>
             </div>
             <div class="clock-quick-actions">
-              <button id="btn-clock-start" class="btn btn-xs btn-green-flat" title="Iniciar el reloj de Blancas antes del primer movimiento">
+              <button id="btn-clock-start" class="btn btn-xs btn-green-flat" type="button" title="Iniciar el reloj de Blancas antes del primer movimiento">
                 ▶ Iniciar
               </button>
-              <button id="btn-clock-pause" class="btn btn-xs btn-dark" title="Pausar o reanudar el reloj" disabled>
+              <button id="btn-clock-pause" class="btn btn-xs btn-dark" type="button" title="Pausar o reanudar el reloj" disabled>
                 ⏸ Pausar
               </button>
             </div>
@@ -221,11 +250,11 @@
               <div id="symmetric-inputs" class="time-inputs-row">
                 <label class="field">
                   <span>Minutos</span>
-                  <input type="number" id="input-minutes" min="0" max="180" step="1" value="15" />
+                  <input type="number" id="input-minutes" min="0" max="180" step="1" value="15" inputmode="numeric" />
                 </label>
                 <label class="field">
                   <span id="label-inc-sym">Incremento (seg)</span>
-                  <input type="number" id="input-increment" min="0" max="60" step="1" value="10" />
+                  <input type="number" id="input-increment" min="0" max="60" step="1" value="10" inputmode="numeric" />
                 </label>
               </div>
 
@@ -234,27 +263,27 @@
                   <span class="asym-side">Blancas</span>
                   <label class="field compact">
                     <span>Min</span>
-                    <input type="number" id="input-w-minutes" min="0" max="180" value="15" />
+                    <input type="number" id="input-w-minutes" min="0" max="180" value="15" inputmode="numeric" />
                   </label>
                   <label class="field compact">
                     <span>Seg</span>
-                    <input type="number" id="input-w-increment" min="0" max="60" value="10" />
+                    <input type="number" id="input-w-increment" min="0" max="60" value="10" inputmode="numeric" />
                   </label>
                 </div>
                 <div class="asym-row">
                   <span class="asym-side">Negras</span>
                   <label class="field compact">
                     <span>Min</span>
-                    <input type="number" id="input-b-minutes" min="0" max="180" value="15" />
+                    <input type="number" id="input-b-minutes" min="0" max="180" value="15" inputmode="numeric" />
                   </label>
                   <label class="field compact">
                     <span>Seg</span>
-                    <input type="number" id="input-b-increment" min="0" max="60" value="10" />
+                    <input type="number" id="input-b-increment" min="0" max="60" value="10" inputmode="numeric" />
                   </label>
                 </div>
               </div>
 
-              <button id="btn-apply-clock" class="btn btn-green btn-block">
+              <button id="btn-apply-clock" class="btn btn-green btn-block" type="button">
                 Aplicar tiempo programado
               </button>
             </div>
@@ -263,22 +292,22 @@
 
         <!-- Dynamic FIDE Claim & Draw Offer Alerts -->
         <div id="fide-alerts" class="fide-alerts" hidden>
-          <button id="btn-claim-threefold" class="btn btn-warning btn-xs btn-block" hidden>
+          <button id="btn-claim-threefold" class="btn btn-warning btn-xs btn-block" type="button" hidden>
             ⚖ Reclamar tablas · Triple repetición (Art. 9.2 FIDE)
           </button>
-          <button id="btn-claim-fifty" class="btn btn-warning btn-xs btn-block" hidden>
+          <button id="btn-claim-fifty" class="btn btn-warning btn-xs btn-block" type="button" hidden>
             ⚖ Reclamar tablas · Regla 50 movimientos (Art. 9.3 FIDE)
           </button>
           <div id="draw-offer-banner" class="draw-offer-banner" hidden>
             <span id="draw-offer-text">Blancas ofrecen tablas</span>
             <div class="draw-offer-btns">
-              <button id="btn-accept-draw" class="btn btn-xs btn-green-flat">Aceptar</button>
-              <button id="btn-decline-draw" class="btn btn-xs btn-dark">Rechazar</button>
+              <button id="btn-accept-draw" class="btn btn-xs btn-green-flat" type="button">Aceptar</button>
+              <button id="btn-decline-draw" class="btn btn-xs btn-dark" type="button">Rechazar</button>
             </div>
           </div>
         </div>
 
-        <!-- Move-by-Move Notation Panel (Chess.com style scoresheet) -->
+        <!-- Move-by-Move Notation Panel -->
         <section class="sidebar-section notation-section" aria-label="Nomenclatura de la partida">
           <div class="notation-header">
             <h2>Jugadas</h2>
@@ -304,32 +333,56 @@
 
           <!-- Replay Navigation Bar -->
           <div class="history-nav" aria-label="Navegación por jugadas">
-            <button id="btn-nav-start" class="btn btn-dark btn-xs" title="Posición inicial (Inicio)">⏮</button>
-            <button id="btn-nav-prev" class="btn btn-dark btn-xs" title="Jugada anterior (←)">◀</button>
-            <button id="btn-nav-next" class="btn btn-dark btn-xs" title="Jugada siguiente (→)">▶</button>
-            <button id="btn-nav-end" class="btn btn-dark btn-xs" title="Última jugada (Fin)">⏭</button>
+            <button id="btn-nav-start" class="btn btn-dark btn-xs" type="button" title="Posición inicial (Inicio)" aria-label="Posición inicial">⏮</button>
+            <button id="btn-nav-prev" class="btn btn-dark btn-xs" type="button" title="Jugada anterior (←)" aria-label="Jugada anterior">◀</button>
+            <button id="btn-nav-next" class="btn btn-dark btn-xs" type="button" title="Jugada siguiente (→)" aria-label="Jugada siguiente">▶</button>
+            <button id="btn-nav-end" class="btn btn-dark btn-xs" type="button" title="Última jugada (Fin)" aria-label="Última jugada">⏭</button>
           </div>
         </section>
 
         <!-- Sidebar Bottom Controls (Draw / Resign + Export PGN/FEN) -->
         <div class="sidebar-footer">
           <div class="match-actions">
-            <button id="btn-offer-draw" class="btn btn-dark btn-sm" title="Ofrecer tablas al oponente (Art. 9.1 FIDE)">
+            <button id="btn-offer-draw" class="btn btn-dark btn-sm" type="button" title="Ofrecer tablas al oponente (Art. 9.1 FIDE)">
               ½ Tablas
             </button>
-            <button id="btn-resign" class="btn btn-danger-dark btn-sm" title="Abandonar la partida (Art. 5.1.2 FIDE)">
+            <button id="btn-resign" class="btn btn-danger-dark btn-sm" type="button" title="Abandonar la partida (Art. 5.1.2 FIDE)">
               ⚑ Abandonar
             </button>
           </div>
 
           <div class="export-bar">
-            <button id="btn-copy-pgn" class="btn btn-subtle btn-xs">Copiar PGN</button>
-            <button id="btn-download-pgn" class="btn btn-subtle btn-xs">Descargar .pgn</button>
-            <button id="btn-copy-fen" class="btn btn-subtle btn-xs">Copiar FEN</button>
+            <button id="btn-copy-pgn" class="btn btn-subtle btn-xs" type="button">Copiar PGN</button>
+            <button id="btn-download-pgn" class="btn btn-subtle btn-xs" type="button">Descargar .pgn</button>
+            <button id="btn-copy-fen" class="btn btn-subtle btn-xs" type="button">Copiar FEN</button>
           </div>
         </div>
       </aside>
     </main>
+
+    <!-- Mobile Fixed Bottom Navigation Dock (Chess.com Mobile App style, <= 900px) -->
+    <nav class="mobile-dock" aria-label="Menú inferior móvil">
+      <button id="btn-tab-board" class="dock-btn is-active" type="button" data-tab="board">
+        <span class="dock-icon" aria-hidden="true">▦</span>
+        <span class="dock-label">Tablero</span>
+      </button>
+
+      <button id="btn-tab-clock" class="dock-btn" type="button" data-tab="clock">
+        <span class="dock-icon" aria-hidden="true">⏱</span>
+        <span class="dock-label">Reloj</span>
+      </button>
+
+      <button id="btn-tab-notation" class="dock-btn" type="button" data-tab="notation">
+        <span class="dock-icon" aria-hidden="true">📜</span>
+        <span class="dock-label">Planilla</span>
+        <span id="mobile-alert-dot" class="dock-alert-dot" hidden aria-label="Aviso FIDE disponible"></span>
+      </button>
+
+      <button id="btn-mobile-new" class="dock-btn dock-btn-green" type="button">
+        <span class="dock-icon" aria-hidden="true">＋</span>
+        <span class="dock-label">Nueva</span>
+      </button>
+    </nav>
 
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
