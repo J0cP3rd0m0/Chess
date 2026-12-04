@@ -5,14 +5,14 @@
  * and P2P online play via shareable room links (?sala=CODE).
  */
 
-import { ChessEngine } from './chess-engine.js';
-import { injectPieceSVGDefs } from './pieces-svg.js';
-import { ChessClock } from './clock.js';
-import { ChessSound } from './sound.js';
-import { BoardView } from './ui/board-view.js';
-import { ClockPanel } from './ui/clock-panel.js';
-import { NotationPanel } from './ui/notation-panel.js';
-import { OnlineRoom, getRoomCodeFromURL } from './online-room.js';
+import { ChessEngine } from './chess-engine.js?v=2.2';
+import { injectPieceSVGDefs } from './pieces-svg.js?v=2.2';
+import { ChessClock } from './clock.js?v=2.2';
+import { ChessSound } from './sound.js?v=2.2';
+import { BoardView } from './ui/board-view.js?v=2.2';
+import { ClockPanel } from './ui/clock-panel.js?v=2.2';
+import { NotationPanel } from './ui/notation-panel.js?v=2.2';
+import { OnlineRoom, getRoomCodeFromURL } from './online-room.js?v=2.2';
 
 class ChessApp {
   constructor() {

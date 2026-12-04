@@ -79,6 +79,7 @@ export class OnlineRoom {
 
     this.clientId = getOrCreateClientId();
     this.ws = null;
+    this.sse = null;
     this.role = null; // 'host' | 'guest' | null
     this.roomCode = null;
     this.localColor = null; // 'w' | 'b' | null
@@ -87,6 +88,7 @@ export class OnlineRoom {
     this._lastEventId = null;
     this._seenMsgIds = new Set();
     this._reconnectTimer = null;
+    this._pollTimer = null;
     this._intentionalClose = false;
     this._peerJoinedNotified = false;
     this._boundVisibilityHandler = () => this._handleVisibilityChange();
@@ -144,8 +146,55 @@ export class OnlineRoom {
 
   _ensureConnected() {
     if (this._intentionalClose || !this.roomCode || this.state === 'idle') return;
-    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+    this._pollMissedMessages();
+    const wsOpen = this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING);
+    const sseOpen = this.sse && this.sse.readyState !== 2;
+    if (!wsOpen && !sseOpen) {
       this._openWebSocket(this._lastEventId || 'all');
+    }
+  }
+
+  /**
+   * Safety poll over plain HTTPS GET to recover any messages missed during mobile sleep or proxy drops.
+   */
+  async _pollMissedMessages() {
+    if (this._intentionalClose || !this.roomCode) return;
+    const since = this._lastEventId || 'all';
+    try {
+      const res = await fetch(
+        `${RELAY_ORIGIN}/${this._topic()}/json?poll=1&since=${encodeURIComponent(since)}`
+      );
+      if (!res.ok) return;
+      const text = await res.text();
+      if (!text.trim()) return;
+      for (const line of text.trim().split('\n')) {
+        if (!line.trim()) continue;
+        this._handleRawFrameString(line);
+      }
+    } catch {
+      // Best-effort safety poll
+    }
+  }
+
+  _startSafetyPoller() {
+    this._stopSafetyPoller();
+    this._pollTimer = setInterval(() => {
+      if (this._intentionalClose || !this.roomCode) return;
+      // Only poll lightly if waiting/joining or if live stream is not currently open
+      const wsHealthy = this.ws && this.ws.readyState === WebSocket.OPEN;
+      const sseHealthy = this.sse && this.sse.readyState === 1;
+      if (!wsHealthy && !sseHealthy) {
+        this._pollMissedMessages();
+      } else if (this.state === 'waiting' || this.state === 'joining') {
+        this._pollMissedMessages();
+      }
+    }, 3000);
+  }
+
+  _stopSafetyPoller() {
+    if (this._pollTimer) {
+      clearInterval(this._pollTimer);
+      this._pollTimer = null;
     }
   }
 
@@ -210,6 +259,7 @@ export class OnlineRoom {
 
     this._bindLifecycleListeners();
     this._openWebSocket('all');
+    this._startSafetyPoller();
     this._setState('waiting', 'Esperando a que tu amigo abra el enlace...');
 
     return {
@@ -253,6 +303,8 @@ export class OnlineRoom {
       };
 
       this._onRoomDiscovered = onRoomReady;
+      this._pollMissedMessages();
+      this._startSafetyPoller();
       this._openWebSocket(
         'all',
         () => {
@@ -261,12 +313,9 @@ export class OnlineRoom {
           this.send({ type: 'guest_joined' });
         },
         () => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timeout);
-            this.disconnect(false);
-            reject(new Error('No se pudo conectar con el servidor de partidas online.'));
-          }
+          // WebSocket blocked by network/proxy -> fall back to HTTPS EventSource (SSE)
+          this._openEventSource(this._lastEventId || 'all');
+          this.send({ type: 'guest_joined' });
         }
       );
     });
@@ -298,45 +347,18 @@ export class OnlineRoom {
     });
 
     ws.addEventListener('message', (event) => {
-      let frame;
-      try {
-        frame = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-
-      if (frame.event !== 'message' || !frame.message) return;
-      if (frame.id) {
-        this._lastEventId = frame.id;
-        if (this._seenMsgIds.has(frame.id)) return;
-        this._seenMsgIds.add(frame.id);
-      }
-
-      let payload;
-      try {
-        payload = JSON.parse(frame.message);
-      } catch {
-        return;
-      }
-
-      if (!payload || typeof payload !== 'object') return;
-      if (payload.seqId) {
-        if (this._seenMsgIds.has(payload.seqId)) return;
-        this._seenMsgIds.add(payload.seqId);
-      }
-
-      this._processIncoming(payload);
+      this._handleRawFrameString(event.data);
     });
 
     ws.addEventListener('error', () => {
-      if (!openedOnce && onInitialError) {
-        onInitialError();
+      if (!openedOnce) {
+        if (onInitialError) onInitialError();
+        else this._openEventSource(this._lastEventId || 'all');
       }
     });
 
     ws.addEventListener('close', () => {
       if (this._intentionalClose || !this.roomCode || this.state === 'idle') return;
-      // Auto-reconnect seamlessly (handles mobile sleep/WhatsApp switching)
       if (!this._reconnectTimer) {
         this._reconnectTimer = setTimeout(() => {
           this._reconnectTimer = null;
@@ -344,6 +366,57 @@ export class OnlineRoom {
         }, 2000);
       }
     });
+  }
+
+  _openEventSource(sinceParam = 'all') {
+    if (typeof EventSource === 'undefined' || this._intentionalClose || !this.roomCode) return;
+    if (this.sse) {
+      try {
+        this.sse.close();
+      } catch {
+        // ignore
+      }
+      this.sse = null;
+    }
+
+    const sseUrl = `${RELAY_ORIGIN}/${this._topic()}/sse?since=${encodeURIComponent(sinceParam)}`;
+    const sse = new EventSource(sseUrl);
+    this.sse = sse;
+
+    sse.addEventListener('message', (event) => {
+      this._handleRawFrameString(event.data);
+    });
+  }
+
+  _handleRawFrameString(raw) {
+    let frame;
+    try {
+      frame = JSON.parse(raw);
+    } catch {
+      return;
+    }
+
+    if (frame.event !== 'message' || !frame.message) return;
+    if (frame.id) {
+      this._lastEventId = frame.id;
+      if (this._seenMsgIds.has(frame.id)) return;
+      this._seenMsgIds.add(frame.id);
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(frame.message);
+    } catch {
+      return;
+    }
+
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.seqId) {
+      if (this._seenMsgIds.has(payload.seqId)) return;
+      this._seenMsgIds.add(payload.seqId);
+    }
+
+    this._processIncoming(payload);
   }
 
   _processIncoming(payload) {
@@ -417,6 +490,8 @@ export class OnlineRoom {
     this._peerJoinedNotified = false;
     this._unbindLifecycleListeners();
 
+    this._stopSafetyPoller();
+
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
@@ -430,6 +505,15 @@ export class OnlineRoom {
         // ignore
       }
       this.ws = null;
+    }
+
+    if (this.sse) {
+      try {
+        this.sse.close();
+      } catch {
+        // ignore
+      }
+      this.sse = null;
     }
 
     if (topicToNotify && notify) {
