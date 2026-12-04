@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { ChessEngine, INITIAL_FEN } from '../js/chess-engine.js';
+import { ChessEngine, INITIAL_FEN, parsePGNGames } from '../js/chess-engine.js';
 import { getPieceSVG } from '../js/pieces-svg.js';
 import { ChessClock, formatClockTime, CLOCK_PRESETS } from '../js/clock.js';
 
@@ -266,4 +266,81 @@ test('Wooden SVG pieces, FIDE Clock programming, PGN export, and HTML DOM bindin
   assert.ok(css.includes("'Montserrat'"), 'styles.css should use Montserrat');
   assert.ok(css.includes('#5e60f5'), 'styles.css should use blue-violet accent');
   assert.ok(!css.includes('#81b64c'), 'styles.css should not contain green accent');
+});
+
+test('PGN Loader: round-trip export/load, comments, nested variations, Spanish SAN, multi-game, and custom FEN', () => {
+  // 1. Round-trip with castling, en passant, capture, and checkmate
+  const src = new ChessEngine();
+  const moves = [
+    ['e2', 'e4'], ['e7', 'e5'],
+    ['g1', 'f3'], ['b8', 'c6'],
+    ['f1', 'c4'], ['f8', 'c5'],
+    ['e1', 'g1'], ['g8', 'f6'],
+    ['d2', 'd4'], ['e5', 'd4'],
+    ['e4', 'e5'], ['d7', 'd5'],
+    ['e5', 'f6'], ['d5', 'c4'],
+  ];
+  for (const [f, t] of moves) assert.ok(src.makeMove(f, t));
+  const exported = src.exportPGN({ white: 'Capablanca', black: 'Alekhine', event: 'Torneo FIDE' });
+
+  const reloaded = new ChessEngine();
+  const info = reloaded.loadPGN(exported);
+  assert.equal(info.movesCount, moves.length);
+  assert.equal(reloaded.getFEN(), src.getFEN());
+  assert.equal(info.headers.White, 'Capablanca');
+  assert.equal(info.headers.Black, 'Alekhine');
+
+  // 2. Real-world PGN with {comments}, [%clk], nested (variations), NAGs $1, and 0-0 castling
+  const annotatedPGN = `
+[Event "Partida Comentada"]
+[White "Jugador A"]
+[Black "Jugador B"]
+[Result "1-0"]
+
+1. e4 {[%clk 0:15:00]} e5 $1 (1... c5 2. Nf3 (2. Nc3 Nc6)) 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. 0-0! Be7 1-0
+`;
+  const eAnn = new ChessEngine();
+  const annInfo = eAnn.loadPGN(annotatedPGN);
+  assert.equal(annInfo.movesCount, 10);
+  assert.equal(eAnn.history[8].sanIntl, 'O-O');
+  assert.equal(eAnn.winner, 'w');
+  assert.equal(eAnn.getResultString(), '1-0');
+
+  // 3. Spanish SAN PGN fallback (C, A, D, T, R)
+  const spanishPGN = '1. e4 e5 2. Cf3 Cc6 3. Ab5 a6 4. Aa4 Cf6 5. O-O Ae7 *';
+  const eEs = new ChessEngine();
+  eEs.loadPGN(spanishPGN);
+  assert.equal(eEs.getFEN(), eAnn.getFEN());
+
+  // 4. Multi-game PGN file + custom [FEN] promotion test
+  const multiPGN = `
+[Event "Juego 1"]
+[White "Uno"]
+[Black "Dos"]
+[Result "0-1"]
+
+1. f3 e5 2. g4 Qh4# 0-1
+
+[Event "Juego 2"]
+[White "Tres"]
+[Black "Cuatro"]
+[SetUp "1"]
+[FEN "3k4/5P2/8/8/8/8/8/4K3 w - - 0 1"]
+[Result "*"]
+
+1. f8=Q+ Kd7 *
+`;
+  const parsed = parsePGNGames(multiPGN);
+  assert.equal(parsed.length, 2);
+
+  const eGame2 = new ChessEngine();
+  const info2 = eGame2.loadPGN(multiPGN, 1);
+  assert.equal(info2.totalGames, 2);
+  assert.equal(info2.gameIndex, 1);
+  assert.equal(eGame2.history[0].sanIntl, 'f8=Q+');
+  assert.equal(eGame2.history[1].sanIntl, 'Kd7');
+
+  // 5. Invalid PGN throws a clean Spanish error
+  const eBad = new ChessEngine();
+  assert.throws(() => eBad.loadPGN('1. e4 e5 2. Qxe8#'), /Jugada ilegal/);
 });

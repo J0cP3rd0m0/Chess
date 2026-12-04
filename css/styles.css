@@ -1470,7 +1470,7 @@ input:focus-visible {
 
 .history-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
 }
 
@@ -1490,8 +1490,116 @@ input:focus-visible {
 
 .export-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
+}
+
+/* ---------- PGN Import Modal & Info Banner ---------- */
+.pgn-info-banner {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-dark-bg);
+  border: 1px solid var(--accent-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pgn-info-banner[hidden] {
+  display: none;
+}
+
+.pgn-info-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pgn-info-meta strong {
+  font-size: 0.78rem;
+  color: #ffffff;
+}
+
+.pgn-info-meta span {
+  font-size: 0.7rem;
+  color: var(--accent-text);
+}
+
+.pgn-game-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-deep);
+  color: #ffffff;
+  font-family: var(--font-main);
+  font-size: 0.74rem;
+}
+
+.pgn-modal-card {
+  max-width: 440px;
+}
+
+.pgn-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px 12px;
+  border-radius: var(--radius-md);
+  border: 2px dashed var(--accent-border);
+  background: var(--accent-dark-bg);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pgn-dropzone:hover,
+.pgn-dropzone.is-dragover {
+  border-color: var(--accent-hover);
+  background: rgba(94, 96, 245, 0.22);
+}
+
+.pgn-dropzone-icon {
+  font-size: 1.5rem;
+}
+
+.pgn-dropzone strong {
+  font-size: 0.82rem;
+  color: #ffffff;
+}
+
+.pgn-dropzone small {
+  font-size: 0.68rem;
+  color: var(--ui-text-secondary);
+}
+
+#pgn-text-input {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-deep);
+  color: #ffffff;
+  font-family: var(--font-main);
+  font-size: 0.76rem;
+  resize: vertical;
+  min-height: 96px;
+}
+
+.pgn-error {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(217, 65, 65, 0.18);
+  border: 1px solid rgba(217, 65, 65, 0.45);
+  color: #fecaca;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.pgn-error[hidden] {
+  display: none;
 }
 
 /* ---------- Toast ---------- */

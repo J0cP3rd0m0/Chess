@@ -186,14 +186,15 @@ export class BoardView {
     this.el.board.appendChild(fragment);
   }
 
-  renderPlayerBars({ materialSummary, activeTurn, isPlaying }) {
+  renderPlayerBars({ materialSummary, activeTurn, isPlaying, playerNames = null }) {
     const topColor = this.flipped ? 'w' : 'b';
     const bottomColor = this.flipped ? 'b' : 'w';
 
     const updateBar = (swatchEl, nameEl, badgeEl, capEl, advEl, barClockEl, color) => {
       swatchEl.className = `player-avatar ${color === 'w' ? 'avatar-light' : 'avatar-dark'}`;
       swatchEl.textContent = color === 'w' ? '♔' : '♚';
-      nameEl.textContent = color === 'w' ? 'Blancas' : 'Negras';
+      const defaultName = color === 'w' ? 'Blancas' : 'Negras';
+      nameEl.textContent = playerNames?.[color] || defaultName;
       badgeEl.hidden = !(isPlaying && activeTurn === color);
 
       barClockEl.classList.toggle('bar-clock-light', color === 'w');

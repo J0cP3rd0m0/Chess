@@ -27,9 +27,10 @@ Tablero de ajedrez web 100% frontend (HTML5, CSS3 y JavaScript modular ES6) con 
   - Controles rápidos y oficiales FIDE (`1+0`, `2+1`, `3+0`, `3+2`, `5+0`, `5+3`, `10+0`, `15+10`, `30+0`, `90+30`, `Sin reloj`).
   - Modalidad **Incremento Fischer (FIDE)**, **Retardo simple (Delay)** y **Tiempo asimétrico (hándicap)**.
   - Visualización de décimas de segundo por debajo de los 20 segundos.
-- **Nomenclatura movimiento a movimiento**:
+- **Nomenclatura movimiento a movimiento y lector de archivos `.pgn`**:
   - Planilla algebraica estándar en **Español (`R, D, T, A, C`)** e **Internacional FIDE (`K, Q, R, B, N`)**.
-  - Navegación interactiva por cualquier jugada anterior y exportación **PGN** y **FEN**.
+  - **Cargar y revisar partidas `.pgn`**: sube o arrastra cualquier archivo `.pgn` descargado (o pega el texto), con soporte para comentarios, variantes, notación española/internacional, posiciones `[FEN]` y archivos con múltiples partidas.
+  - Navegación paso a paso (`⏮ ◀ ▶| ⏭` o teclas `←` `→`), **reproducción automática (`▶ / ⏸` o barra espaciadora)** con sonido de madera, y exportación **PGN** y **FEN**.
 
 ## Estructura modular del proyecto
 

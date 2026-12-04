@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2.2" />
+  <link rel="stylesheet" href="css/styles.css?v=2.3" />
 </head>
 <body data-mobile-tab="board">
   <div class="app-shell">
@@ -29,6 +29,11 @@
         <button id="btn-share-play" class="rail-item rail-item-accent" type="button" title="Crear un enlace para jugar en vivo con un amigo">
           <span class="rail-icon" aria-hidden="true">🔗</span>
           <span class="rail-label">Jugar con amigo</span>
+        </button>
+
+        <button id="btn-import-pgn-rail" class="rail-item" type="button" title="Cargar un archivo .pgn para revisar una partida jugada">
+          <span class="rail-icon" aria-hidden="true">📂</span>
+          <span class="rail-label">Cargar PGN</span>
         </button>
 
         <button id="btn-toggle-clock-config" class="rail-item" type="button" aria-expanded="true" title="Programar los tiempos del reloj antes del juego">
@@ -53,7 +58,7 @@
       </div>
 
       <div class="rail-footer">
-        <span class="rail-badge">Reglamento FIDE · v2.2</span>
+        <span class="rail-badge">Reglamento FIDE · v2.3</span>
         <span class="rail-sub">Tablero B&amp;N · Madera</span>
       </div>
     </nav>
@@ -332,6 +337,15 @@
             <span id="move-count-badge" class="badge">0 jugadas</span>
           </div>
 
+          <!-- Loaded PGN Metadata & Multi-game Selector -->
+          <div id="pgn-info-banner" class="pgn-info-banner" hidden>
+            <div class="pgn-info-meta">
+              <strong id="pgn-info-title">Partida PGN cargada</strong>
+              <span id="pgn-info-sub"></span>
+            </div>
+            <select id="pgn-game-select" class="pgn-game-select" hidden aria-label="Seleccionar partida del archivo PGN"></select>
+          </div>
+
           <div class="scoresheet-wrap" id="scoresheet-wrap">
             <table class="scoresheet-table">
               <thead>
@@ -353,12 +367,13 @@
           <div class="history-nav" aria-label="Navegación por jugadas">
             <button id="btn-nav-start" class="btn btn-dark btn-xs" type="button" title="Posición inicial (Inicio)" aria-label="Posición inicial">⏮</button>
             <button id="btn-nav-prev" class="btn btn-dark btn-xs" type="button" title="Jugada anterior (←)" aria-label="Jugada anterior">◀</button>
-            <button id="btn-nav-next" class="btn btn-dark btn-xs" type="button" title="Jugada siguiente (→)" aria-label="Jugada siguiente">▶</button>
+            <button id="btn-nav-play" class="btn btn-primary-flat btn-xs" type="button" title="Reproducir o pausar revisión automática" aria-label="Reproducir partida">▶</button>
+            <button id="btn-nav-next" class="btn btn-dark btn-xs" type="button" title="Jugada siguiente (→)" aria-label="Jugada siguiente">▶|</button>
             <button id="btn-nav-end" class="btn btn-dark btn-xs" type="button" title="Última jugada (Fin)" aria-label="Última jugada">⏭</button>
           </div>
         </section>
 
-        <!-- Sidebar Bottom Controls (Draw / Resign + Export PGN/FEN) -->
+        <!-- Sidebar Bottom Controls (Draw / Resign + Import/Export PGN/FEN) -->
         <div class="sidebar-footer">
           <div class="match-actions">
             <button id="btn-offer-draw" class="btn btn-dark btn-sm" type="button" title="Ofrecer tablas al oponente (Art. 9.1 FIDE)">
@@ -370,8 +385,9 @@
           </div>
 
           <div class="export-bar">
+            <button id="btn-import-pgn" class="btn btn-primary-flat btn-xs" type="button">📂 Cargar PGN</button>
+            <button id="btn-download-pgn" class="btn btn-subtle btn-xs" type="button">⬇ .pgn</button>
             <button id="btn-copy-pgn" class="btn btn-subtle btn-xs" type="button">Copiar PGN</button>
-            <button id="btn-download-pgn" class="btn btn-subtle btn-xs" type="button">Descargar .pgn</button>
             <button id="btn-copy-fen" class="btn btn-subtle btn-xs" type="button">Copiar FEN</button>
           </div>
         </div>
@@ -464,6 +480,42 @@
       </div>
     </div>
 
+    <!-- Import PGN Modal -->
+    <div id="pgn-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="pgn-modal-title">
+      <div class="share-modal-card pgn-modal-card">
+        <div class="share-modal-header">
+          <h2 id="pgn-modal-title">Revisar partida (.pgn)</h2>
+          <button id="btn-pgn-close" class="modal-close-btn" type="button" aria-label="Cerrar">✕</button>
+        </div>
+
+        <div class="share-view">
+          <p class="share-desc">
+            Sube un archivo <strong>.pgn</strong> descargado previamente o pega el texto de la partida para revisarla jugada a jugada.
+          </p>
+
+          <label id="pgn-dropzone" class="pgn-dropzone" for="pgn-file-input">
+            <input type="file" id="pgn-file-input" accept=".pgn,.txt,application/x-chess-pgn,text/plain" hidden />
+            <span class="pgn-dropzone-icon" aria-hidden="true">📂</span>
+            <strong id="pgn-file-label">Seleccionar o arrastrar archivo .pgn</strong>
+            <small>Compatible con PGN FIDE, español e internacional (una o varias partidas)</small>
+          </label>
+
+          <div class="share-divider"><span>o pega el texto PGN aquí</span></div>
+
+          <label class="field">
+            <span>Contenido PGN</span>
+            <textarea id="pgn-text-input" rows="5" placeholder='[Event "Partida FIDE"]&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...'></textarea>
+          </label>
+
+          <p id="pgn-error" class="pgn-error" hidden></p>
+
+          <button id="btn-load-pgn-submit" class="btn btn-primary btn-block" type="button">
+            Cargar y revisar partida
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
@@ -471,6 +523,6 @@
   <!-- Floating Drag Piece Layer -->
   <div id="drag-ghost" class="drag-ghost" hidden aria-hidden="true"></div>
 
-  <script type="module" src="js/app.js?v=2.2"></script>
+  <script type="module" src="js/app.js?v=2.3"></script>
 </body>
 </html>

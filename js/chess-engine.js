@@ -30,6 +30,105 @@ export const PIECE_VALUES = {
 
 const SAN_LETTERS_INTL = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: '' };
 const SAN_LETTERS_ES = { k: 'R', q: 'D', r: 'T', b: 'A', n: 'C', p: '' };
+const PIECE_FROM_INTL = { K: 'k', Q: 'q', R: 'r', B: 'b', N: 'n' };
+const PIECE_FROM_ES = { R: 'k', D: 'q', T: 'r', A: 'b', C: 'n' };
+
+/**
+ * Splits a PGN text (single or multi-game) into individual game blocks with parsed headers and movetext.
+ */
+export function parsePGNGames(rawText) {
+  if (!rawText || typeof rawText !== 'string') return [];
+  const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split('\n');
+  const games = [];
+  let current = { headers: {}, movetextLines: [] };
+  let sawMovetext = false;
+
+  const pushCurrent = () => {
+    const movetext = current.movetextLines.join(' ').trim();
+    if (Object.keys(current.headers).length > 0 || movetext.length > 0) {
+      games.push({ headers: current.headers, movetext });
+    }
+    current = { headers: {}, movetextLines: [] };
+    sawMovetext = false;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const tagMatch = line.match(/^\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]$/);
+    if (tagMatch) {
+      if (sawMovetext) {
+        pushCurrent();
+      }
+      current.headers[tagMatch[1]] = tagMatch[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    } else {
+      sawMovetext = true;
+      current.movetextLines.push(line);
+    }
+  }
+
+  pushCurrent();
+  return games;
+}
+
+/**
+ * Cleans PGN movetext: removes {comments}, ;line comments, nested (variations), NAGs, move numbers,
+ * and returns ordered SAN move tokens plus any trailing result token.
+ */
+export function tokenizePGNMovetext(movetext) {
+  if (!movetext) return { tokens: [], resultToken: null };
+
+  // 1. Strip ; end-of-line comments
+  let text = movetext.replace(/;[^\n]*/g, ' ');
+
+  // 2. Strip { ... } brace comments
+  text = text.replace(/\{[^}]*\}/g, ' ');
+
+  // 3. Strip nested ( ... ) RAV variations
+  let cleaned = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0) {
+      cleaned += ch;
+    }
+  }
+
+  // 4. Split tokens, strip move numbers ("1.", "12...", "1.e4" -> "e4"), NAGs ("$1"), annotations
+  const rawTokens = cleaned.trim().split(/\s+/).filter(Boolean);
+  const tokens = [];
+  let resultToken = null;
+
+  for (let tok of rawTokens) {
+    if (['1-0', '0-1', '1/2-1/2', '*'].includes(tok)) {
+      resultToken = tok;
+      break;
+    }
+    // Skip standalone move numbers or NAG codes
+    if (/^\d+\.+$/.test(tok) || /^\$\d+$/.test(tok)) continue;
+
+    // Handle attached move numbers like "1.e4" or "12...Nf6"
+    tok = tok.replace(/^\d+\.+/, '');
+    if (!tok) continue;
+
+    if (['1-0', '0-1', '1/2-1/2', '*'].includes(tok)) {
+      resultToken = tok;
+      break;
+    }
+
+    tokens.push(tok);
+  }
+
+  return { tokens, resultToken };
+}
 
 const KNIGHT_OFFSETS = [
   [-2, -1], [-2, 1], [-1, -2], [-1, 2],
@@ -125,6 +224,7 @@ export class ChessEngine {
     this.fullMoveNumber = parseInt(fullMoveStr, 10) || 1;
 
     this.initialFEN = fen;
+    this.pgnHeaders = null;
     this.history = [];
     this.snapshots = [];
     this.positionCounts = new Map();
@@ -1140,5 +1240,149 @@ export class ChessEngine {
     tokens.push(result);
 
     return `${headers.join('\n')}\n\n${tokens.join(' ')}\n`;
+  }
+
+  /**
+   * Parses a single SAN move token (International FIDE or Spanish fallback) and executes it if legal.
+   * Returns the move record or null if invalid/illegal.
+   */
+  makeMoveFromSAN(rawSan) {
+    if (this.status !== 'playing' || !rawSan) return null;
+
+    // Strip check/mate (+, #) and annotation glyphs (!, ?)
+    const clean = rawSan.trim().replace(/[+#!?]+$/g, '');
+    if (!clean) return null;
+
+    const legalMoves = this.getLegalMoves(this.turn);
+
+    // 1. Castling (O-O, 0-0, O-O-O, 0-0-0)
+    if (/^(O-O|0-0)$/i.test(clean)) {
+      const m = legalMoves.find((mv) => mv.isCastle === 'K');
+      return m ? this.makeMove(m.from, m.to, null) : null;
+    }
+    if (/^(O-O-O|0-0-0)$/i.test(clean)) {
+      const m = legalMoves.find((mv) => mv.isCastle === 'Q');
+      return m ? this.makeMove(m.from, m.to, null) : null;
+    }
+
+    const tryMatchWithPieceMap = (pieceMap) => {
+      // Extract optional promotion (=Q, =D, or trailing piece letter after rank 1/8)
+      let body = clean;
+      let promoType = null;
+      const promoMatch = body.match(/=?([KQRBNDTAC])$/i);
+      if (promoMatch && /[18]=?[KQRBNDTAC]$/i.test(body)) {
+        const promoChar = promoMatch[1].toUpperCase();
+        promoType = pieceMap[promoChar] || PIECE_FROM_INTL[promoChar] || PIECE_FROM_ES[promoChar] || null;
+        if (!promoType || promoType === 'k') return null;
+        body = body.slice(0, body.length - promoMatch[0].length);
+      }
+
+      // Extract destination square (last two chars must be file a-h + rank 1-8)
+      const destMatch = body.match(/([a-h][1-8])$/);
+      if (!destMatch) return null;
+      const dest = squareToCoords(destMatch[1]);
+      body = body.slice(0, -2);
+
+      // Remove capture symbol ('x' or ':')
+      const isCaptureHint = /[x:]$/.test(body);
+      body = body.replace(/[x:]/g, '');
+
+      // Determine piece type + optional disambiguation (file and/or rank)
+      let pieceType = 'p';
+      let disambig = body;
+      if (body.length > 0 && pieceMap[body[0]]) {
+        pieceType = pieceMap[body[0]];
+        disambig = body.slice(1);
+      }
+
+      let fromFile = null;
+      let fromRank = null;
+      for (const ch of disambig) {
+        if (ch >= 'a' && ch <= 'h') {
+          if (fromFile !== null) return null;
+          fromFile = FILES.indexOf(ch);
+        } else if (ch >= '1' && ch <= '8') {
+          if (fromRank !== null) return null;
+          fromRank = RANKS.indexOf(ch);
+        } else {
+          // Unrecognized character (e.g., Spanish piece letter when matching International map)
+          return null;
+        }
+      }
+
+      const candidates = legalMoves.filter((m) => {
+        if (m.piece.type !== pieceType) return false;
+        if (m.to.row !== dest.row || m.to.col !== dest.col) return false;
+        if (fromFile !== null && m.from.col !== fromFile) return false;
+        if (fromRank !== null && m.from.row !== fromRank) return false;
+        if (promoType !== null && m.promotion !== promoType) return false;
+        if (promoType === null && m.promotion !== null) return false;
+        if (isCaptureHint && !m.captured && !m.isEnPassant) return false;
+        return true;
+      });
+
+      if (candidates.length === 1) {
+        return candidates[0];
+      }
+      return null;
+    };
+
+    // Prefer standard International FIDE SAN; fall back to Spanish SAN (R, D, T, A, C)
+    const matched = tryMatchWithPieceMap(PIECE_FROM_INTL) || tryMatchWithPieceMap(PIECE_FROM_ES);
+    if (!matched) return null;
+    return this.makeMove(matched.from, matched.to, matched.promotion);
+  }
+
+  /**
+   * Loads a PGN string (or a specific game index from a multi-game PGN file).
+   * Validates every move against FIDE rules and restores headers, result, and termination metadata.
+   */
+  loadPGN(pgnText, gameIndex = 0) {
+    const games = parsePGNGames(pgnText);
+    if (games.length === 0) {
+      throw new Error('El archivo PGN está vacío o no tiene formato válido.');
+    }
+
+    const idx = Math.max(0, Math.min(gameIndex, games.length - 1));
+    const game = games[idx];
+    const startFEN = game.headers.FEN || INITIAL_FEN;
+
+    this.loadFEN(startFEN);
+    this.pgnHeaders = { ...game.headers };
+
+    const { tokens, resultToken } = tokenizePGNMovetext(game.movetext);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const rec = this.makeMoveFromSAN(tok);
+      if (!rec) {
+        throw new Error(`Jugada ilegal o no reconocida en el PGN (#${i + 1}): "${tok}"`);
+      }
+    }
+
+    // Apply PGN declared result if the game concluded by resignation, timeout, or draw agreement
+    const finalResult = game.headers.Result || resultToken || '*';
+    if (this.status === 'playing' && ['1-0', '0-1', '1/2-1/2'].includes(finalResult)) {
+      if (finalResult === '1-0') {
+        this.status = 'resigned';
+        this.winner = 'w';
+        this.terminationReason = game.headers.Termination || 'Victoria de Blancas (según PGN)';
+      } else if (finalResult === '0-1') {
+        this.status = 'resigned';
+        this.winner = 'b';
+        this.terminationReason = game.headers.Termination || 'Victoria de Negras (según PGN)';
+      } else if (finalResult === '1/2-1/2') {
+        this.status = 'draw_agreement';
+        this.winner = null;
+        this.terminationReason = game.headers.Termination || 'Tablas (según PGN)';
+      }
+    }
+
+    return {
+      headers: this.pgnHeaders,
+      movesCount: this.history.length,
+      totalGames: games.length,
+      gameIndex: idx,
+      games,
+    };
   }
 }

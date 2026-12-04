@@ -6,6 +6,9 @@
 export class NotationPanel {
   constructor({
     onNavigatePly,
+    onToggleAutoPlay,
+    onOpenImportPGN,
+    onSelectPGNGame,
     onClaimThreefold,
     onClaimFifty,
     onOfferDraw,
@@ -18,6 +21,9 @@ export class NotationPanel {
   }) {
     this.callbacks = {
       onNavigatePly,
+      onToggleAutoPlay,
+      onOpenImportPGN,
+      onSelectPGNGame,
       onClaimThreefold,
       onClaimFifty,
       onOfferDraw,
@@ -32,6 +38,10 @@ export class NotationPanel {
     this.el = {
       moveCountBadge: document.getElementById('move-count-badge'),
       fiftyMoveCounter: document.getElementById('fifty-move-counter'),
+      pgnInfoBanner: document.getElementById('pgn-info-banner'),
+      pgnInfoTitle: document.getElementById('pgn-info-title'),
+      pgnInfoSub: document.getElementById('pgn-info-sub'),
+      pgnGameSelect: document.getElementById('pgn-game-select'),
       fideAlerts: document.getElementById('fide-alerts'),
       btnClaimThreefold: document.getElementById('btn-claim-threefold'),
       btnClaimFifty: document.getElementById('btn-claim-fifty'),
@@ -51,12 +61,14 @@ export class NotationPanel {
       // Replay navigation
       btnNavStart: document.getElementById('btn-nav-start'),
       btnNavPrev: document.getElementById('btn-nav-prev'),
+      btnNavPlay: document.getElementById('btn-nav-play'),
       btnNavNext: document.getElementById('btn-nav-next'),
       btnNavEnd: document.getElementById('btn-nav-end'),
 
-      // Match & export controls
+      // Match & import/export controls
       btnOfferDraw: document.getElementById('btn-offer-draw'),
       btnResign: document.getElementById('btn-resign'),
+      btnImportPgn: document.getElementById('btn-import-pgn'),
       btnCopyPgn: document.getElementById('btn-copy-pgn'),
       btnDownloadPgn: document.getElementById('btn-download-pgn'),
       btnCopyFen: document.getElementById('btn-copy-fen'),
@@ -77,15 +89,63 @@ export class NotationPanel {
 
     this.el.btnNavStart.addEventListener('click', () => this.callbacks.onNavigatePly(0));
     this.el.btnNavPrev.addEventListener('click', () => this.callbacks.onNavigatePly(this._lastViewPly - 1));
+    this.el.btnNavPlay.addEventListener('click', () => this.callbacks.onToggleAutoPlay());
     this.el.btnNavNext.addEventListener('click', () => this.callbacks.onNavigatePly(this._lastViewPly + 1));
     this.el.btnNavEnd.addEventListener('click', () => this.callbacks.onNavigatePly(this._lastTotalMoves));
 
     this.el.btnMobilePrev.addEventListener('click', () => this.callbacks.onNavigatePly(this._lastViewPly - 1));
     this.el.btnMobileNext.addEventListener('click', () => this.callbacks.onNavigatePly(this._lastViewPly + 1));
 
+    this.el.btnImportPgn.addEventListener('click', () => this.callbacks.onOpenImportPGN());
+    this.el.pgnGameSelect.addEventListener('change', () => {
+      this.callbacks.onSelectPGNGame(Number(this.el.pgnGameSelect.value));
+    });
+
     this.el.btnCopyPgn.addEventListener('click', () => this.callbacks.onCopyPGN());
     this.el.btnDownloadPgn.addEventListener('click', () => this.callbacks.onDownloadPGN());
     this.el.btnCopyFen.addEventListener('click', () => this.callbacks.onCopyFEN());
+  }
+
+  renderPGNInfo(pgnSession) {
+    if (!pgnSession) {
+      this.el.pgnInfoBanner.hidden = true;
+      this.el.pgnGameSelect.hidden = true;
+      return;
+    }
+
+    const { headers, games, gameIndex } = pgnSession;
+    const white = headers.White || 'Blancas';
+    const black = headers.Black || 'Negras';
+    const event = headers.Event && headers.Event !== '?' ? headers.Event : 'Partida PGN';
+    const date = headers.Date && headers.Date !== '????.??.??' ? headers.Date : '';
+    const result = headers.Result || '*';
+
+    this.el.pgnInfoTitle.textContent = `${white} vs ${black} (${result})`;
+    this.el.pgnInfoSub.textContent = [event, date].filter(Boolean).join(' · ');
+    this.el.pgnInfoBanner.hidden = false;
+
+    if (games && games.length > 1) {
+      this.el.pgnGameSelect.innerHTML = games
+        .map((g, idx) => {
+          const w = g.headers.White || 'Blancas';
+          const b = g.headers.Black || 'Negras';
+          const r = g.headers.Result || '*';
+          const sel = idx === gameIndex ? ' selected' : '';
+          return `<option value="${idx}"${sel}>Partida ${idx + 1}: ${w} vs ${b} (${r})</option>`;
+        })
+        .join('');
+      this.el.pgnGameSelect.hidden = false;
+    } else {
+      this.el.pgnGameSelect.hidden = true;
+    }
+  }
+
+  renderAutoPlayState(isPlayingAuto, totalMoves) {
+    this.el.btnNavPlay.disabled = totalMoves === 0;
+    this.el.btnNavPlay.textContent = isPlayingAuto ? '⏸' : '▶';
+    this.el.btnNavPlay.title = isPlayingAuto
+      ? 'Pausar reproducción automática'
+      : 'Reproducir jugadas automáticamente';
   }
 
   renderScoresheet({ history, viewPly, notationLang, halfMoveClock, isPlaying, hasDrawOffer }) {

@@ -5,14 +5,14 @@
  * and P2P online play via shareable room links (?sala=CODE).
  */
 
-import { ChessEngine } from './chess-engine.js?v=2.2';
-import { injectPieceSVGDefs } from './pieces-svg.js?v=2.2';
-import { ChessClock } from './clock.js?v=2.2';
-import { ChessSound } from './sound.js?v=2.2';
-import { BoardView } from './ui/board-view.js?v=2.2';
-import { ClockPanel } from './ui/clock-panel.js?v=2.2';
-import { NotationPanel } from './ui/notation-panel.js?v=2.2';
-import { OnlineRoom, getRoomCodeFromURL } from './online-room.js?v=2.2';
+import { ChessEngine } from './chess-engine.js?v=2.3';
+import { injectPieceSVGDefs } from './pieces-svg.js?v=2.3';
+import { ChessClock } from './clock.js?v=2.3';
+import { ChessSound } from './sound.js?v=2.3';
+import { BoardView } from './ui/board-view.js?v=2.3';
+import { ClockPanel } from './ui/clock-panel.js?v=2.3';
+import { NotationPanel } from './ui/notation-panel.js?v=2.3';
+import { OnlineRoom, getRoomCodeFromURL } from './online-room.js?v=2.3';
 
 class ChessApp {
   constructor() {
@@ -28,6 +28,8 @@ class ChessApp {
     this.gameoverDismissed = false;
     this.mobileTab = 'board';
     this.shareUrl = '';
+    this.pgnSession = null; // { rawText, headers, games, gameIndex } when reviewing a loaded .pgn
+    this._autoPlayTimer = null;
 
     injectPieceSVGDefs();
     this._cacheShellDOM();
@@ -55,6 +57,7 @@ class ChessApp {
       // Desktop left rail
       btnNewGame: document.getElementById('btn-new-game'),
       btnSharePlay: document.getElementById('btn-share-play'),
+      btnImportPgnRail: document.getElementById('btn-import-pgn-rail'),
       btnFlip: document.getElementById('btn-flip'),
       btnNotationLang: document.getElementById('btn-notation-lang'),
       notationLangLabel: document.getElementById('notation-lang-label'),
@@ -93,6 +96,16 @@ class ChessApp {
       btnJoinRoom: document.getElementById('btn-join-room'),
       btnGoBoardModal: document.getElementById('btn-go-board-modal'),
       btnLeaveRoomModal: document.getElementById('btn-leave-room-modal'),
+
+      // Import PGN Modal
+      pgnModal: document.getElementById('pgn-modal'),
+      btnPgnClose: document.getElementById('btn-pgn-close'),
+      pgnDropzone: document.getElementById('pgn-dropzone'),
+      pgnFileInput: document.getElementById('pgn-file-input'),
+      pgnFileLabel: document.getElementById('pgn-file-label'),
+      pgnTextInput: document.getElementById('pgn-text-input'),
+      pgnError: document.getElementById('pgn-error'),
+      btnLoadPgnSubmit: document.getElementById('btn-load-pgn-submit'),
 
       toast: document.getElementById('toast'),
     };
@@ -135,7 +148,13 @@ class ChessApp {
     });
 
     this.notationPanel = new NotationPanel({
-      onNavigatePly: (ply) => this._goToPly(ply),
+      onNavigatePly: (ply) => {
+        this._stopAutoPlay();
+        this._goToPly(ply);
+      },
+      onToggleAutoPlay: () => this._toggleAutoPlay(),
+      onOpenImportPGN: () => this._openPGNModal(),
+      onSelectPGNGame: (idx) => this._switchPGNGame(idx),
       onClaimThreefold: () => this._claimThreefold(true),
       onClaimFifty: () => this._claimFifty(true),
       onOfferDraw: () => this._offerDraw(true),
@@ -154,6 +173,33 @@ class ChessApp {
 
     this.el.btnSharePlay.addEventListener('click', () => this._openShareModal());
     this.el.btnMobileShare.addEventListener('click', () => this._openShareModal());
+    this.el.btnImportPgnRail.addEventListener('click', () => this._openPGNModal());
+
+    // Import PGN modal controls
+    this.el.btnPgnClose.addEventListener('click', () => this._closePGNModal());
+    this.el.pgnModal.addEventListener('click', (e) => {
+      if (e.target === this.el.pgnModal) this._closePGNModal();
+    });
+    this.el.pgnFileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) this._readPGNFile(file);
+    });
+    this.el.pgnDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.el.pgnDropzone.classList.add('is-dragover');
+    });
+    this.el.pgnDropzone.addEventListener('dragleave', () => {
+      this.el.pgnDropzone.classList.remove('is-dragover');
+    });
+    this.el.pgnDropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.el.pgnDropzone.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) this._readPGNFile(file);
+    });
+    this.el.btnLoadPgnSubmit.addEventListener('click', () => {
+      this._loadPGNFromText(this.el.pgnTextInput.value, 0);
+    });
 
     this.el.btnFlip.addEventListener('click', () => this._toggleFlip());
     this.el.btnMobileFlip.addEventListener('click', () => this._toggleFlip());
@@ -217,23 +263,36 @@ class ChessApp {
 
     // Keyboard shortcuts for move history navigation & modal close
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !this.el.shareModal.hidden) {
-        this._closeShareModal();
-        return;
+      if (e.key === 'Escape') {
+        if (!this.el.shareModal.hidden) {
+          this._closeShareModal();
+          return;
+        }
+        if (!this.el.pgnModal.hidden) {
+          this._closePGNModal();
+          return;
+        }
       }
       if (e.target.matches('input, select, textarea')) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        this._stopAutoPlay();
         this._goToPly(this.viewPly - 1);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        this._stopAutoPlay();
         this._goToPly(this.viewPly + 1);
       } else if (e.key === 'Home') {
         e.preventDefault();
+        this._stopAutoPlay();
         this._goToPly(0);
       } else if (e.key === 'End') {
         e.preventDefault();
+        this._stopAutoPlay();
         this._goToPly(this.engine.history.length);
+      } else if (e.key === ' ' && this.engine.history.length > 0) {
+        e.preventDefault();
+        this._toggleAutoPlay();
       }
     });
   }
@@ -524,6 +583,128 @@ class ChessApp {
     }
   }
 
+  /* ---------- PGN Import & Auto-Replay Review ---------- */
+
+  _openPGNModal() {
+    this.el.pgnError.hidden = true;
+    this.el.pgnError.textContent = '';
+    this.el.pgnModal.hidden = false;
+  }
+
+  _closePGNModal() {
+    this.el.pgnModal.hidden = true;
+  }
+
+  async _readPGNFile(file) {
+    try {
+      const text = await file.text();
+      this.el.pgnFileLabel.textContent = `Archivo cargado: ${file.name}`;
+      this.el.pgnTextInput.value = text;
+      this._loadPGNFromText(text, 0);
+    } catch {
+      this._showPGNError('No se pudo leer el archivo seleccionado.');
+    }
+  }
+
+  _showPGNError(msg) {
+    this.el.pgnError.textContent = msg;
+    this.el.pgnError.hidden = false;
+  }
+
+  _loadPGNFromText(rawText, gameIndex = 0) {
+    this._stopAutoPlay();
+    this.el.pgnError.hidden = true;
+
+    const trimmed = (rawText || '').trim();
+    if (!trimmed) {
+      this._showPGNError('Selecciona un archivo .pgn o pega el texto de la partida.');
+      return;
+    }
+
+    // Leave any active online room when entering PGN review
+    if (this.online.isActive()) {
+      this.online.disconnect(true);
+      this.shareUrl = '';
+    }
+
+    try {
+      const info = this.engine.loadPGN(trimmed, gameIndex);
+      this.clock.stop();
+      this.selectedSquare = null;
+      this.legalTargets = [];
+      this.gameStarted = true;
+      this.gameoverDismissed = true;
+      // Start review at ply 0 (initial position) so user can step forward or hit Play immediately
+      this.viewPly = 0;
+
+      this.pgnSession = {
+        rawText: trimmed,
+        headers: info.headers,
+        games: info.games,
+        gameIndex: info.gameIndex,
+      };
+
+      this.boardView.hidePromotionModal();
+      this.boardView.hideGameOverModal();
+      this.clockPanel.setDrawerOpen(false);
+      this._closePGNModal();
+      this._setMobileTab('board');
+      this._renderAll();
+
+      const extra = info.totalGames > 1 ? ` (${info.totalGames} partidas en el archivo)` : '';
+      this._showToast(`PGN cargado: ${info.movesCount} jugadas${extra} · Usa ▶ o ← → para revisar`);
+    } catch (err) {
+      this._showPGNError(err.message || 'El formato del PGN no es válido.');
+    }
+  }
+
+  _switchPGNGame(gameIndex) {
+    if (!this.pgnSession) return;
+    this._loadPGNFromText(this.pgnSession.rawText, gameIndex);
+  }
+
+  _toggleAutoPlay() {
+    if (this._autoPlayTimer) {
+      this._stopAutoPlay();
+      return;
+    }
+    if (this.engine.history.length === 0) return;
+
+    // If already at the final move, restart auto-replay from the beginning
+    if (this.viewPly >= this.engine.history.length) {
+      this._goToPly(0);
+    }
+
+    this._autoPlayTimer = setInterval(() => {
+      if (this.viewPly >= this.engine.history.length) {
+        this._stopAutoPlay();
+        return;
+      }
+      this._goToPly(this.viewPly + 1);
+      const rec = this.engine.history[this.viewPly - 1];
+      if (rec) {
+        if (rec.isCheckmate) this.sound.playGameEnd();
+        else if (rec.isCheck) this.sound.playCheck();
+        else if (rec.isCastle) this.sound.playCastle();
+        else if (rec.captured) this.sound.playCapture();
+        else this.sound.playMove();
+      }
+      if (this.viewPly >= this.engine.history.length) {
+        this._stopAutoPlay();
+      }
+    }, 900);
+
+    this.notationPanel.renderAutoPlayState(true, this.engine.history.length);
+  }
+
+  _stopAutoPlay() {
+    if (this._autoPlayTimer) {
+      clearInterval(this._autoPlayTimer);
+      this._autoPlayTimer = null;
+    }
+    this.notationPanel?.renderAutoPlayState(false, this.engine.history.length);
+  }
+
   /* ---------- Actions & State Transitions ---------- */
 
   _setMobileTab(tab) {
@@ -610,6 +791,8 @@ class ChessApp {
   }
 
   _resetLocalGameState(openClockDrawer = true) {
+    this._stopAutoPlay();
+    this.pgnSession = null;
     this.engine.reset();
     this.viewPly = 0;
     this.selectedSquare = null;
@@ -922,14 +1105,24 @@ class ChessApp {
   _renderBoardAndBars() {
     this._renderBoardOnly();
     const snap = this.engine.getSnapshotAt(this.viewPly);
+    const headers = this.pgnSession?.headers || null;
+    const playerNames = headers
+      ? {
+          w: headers.White && headers.White !== '?' ? headers.White : 'Blancas',
+          b: headers.Black && headers.Black !== '?' ? headers.Black : 'Negras',
+        }
+      : null;
+
     this.boardView.renderPlayerBars({
       materialSummary: this.engine.getMaterialSummary(this.viewPly),
       activeTurn: snap.turn,
       isPlaying: this.engine.status === 'playing',
+      playerNames,
     });
   }
 
   _renderNotation() {
+    this.notationPanel.renderPGNInfo(this.pgnSession);
     this.notationPanel.renderScoresheet({
       history: this.engine.history,
       viewPly: this.viewPly,
@@ -938,6 +1131,7 @@ class ChessApp {
       isPlaying: this.engine.status === 'playing',
       hasDrawOffer: Boolean(this.engine.drawOfferBy),
     });
+    this.notationPanel.renderAutoPlayState(Boolean(this._autoPlayTimer), this.engine.history.length);
   }
 
   _renderFideAlerts() {
