@@ -7,9 +7,10 @@
 import { CLOCK_PRESETS, formatClockTime } from '../clock.js';
 
 export class ClockPanel {
-  constructor({ clock, onManualStart, onToast }) {
+  constructor({ clock, onManualStart, onTogglePause, onToast }) {
     this.clock = clock;
     this.onManualStart = onManualStart;
+    this.onTogglePause = onTogglePause || (() => this.clock.togglePause());
     this.onToast = onToast;
 
     this.selectedPresetId = 'rapid-15-10';
@@ -91,7 +92,7 @@ export class ClockPanel {
 
   _bindEvents() {
     this.el.btnClockStart.addEventListener('click', () => this.onManualStart());
-    this.el.btnClockPause.addEventListener('click', () => this.clock.togglePause());
+    this.el.btnClockPause.addEventListener('click', () => this.onTogglePause());
 
     this.el.btnToggleClockConfig.addEventListener('click', () => {
       const willOpen = this.el.clockConfigDrawer.hidden;
@@ -198,15 +199,35 @@ export class ClockPanel {
     const blackMinutes = isAsym ? Number(this.el.inputBMinutes.value) : whiteMinutes;
     const blackIncrement = isAsym ? Number(this.el.inputBIncrement.value) : whiteIncrement;
 
-    this.clock.configure({
+    this.applyConfig({
       mode,
       whiteMinutes,
       whiteIncrement,
       blackMinutes,
       blackIncrement,
-    });
+    }, notify);
+  }
 
+  /**
+   * Programmatically applies a clock configuration (used both locally and when joining an online room).
+   */
+  applyConfig(cfgInput, notify = false) {
+    this.clock.configure(cfgInput);
     const cfg = this.clock.config;
+
+    // Sync form controls to match applied config
+    const isAsym =
+      cfg.whiteMinutes !== cfg.blackMinutes || cfg.whiteIncrement !== cfg.blackIncrement;
+    this.el.inputClockMode.value = cfg.mode;
+    this.el.inputAsymmetric.checked = isAsym;
+    this.el.inputMinutes.value = cfg.whiteMinutes;
+    this.el.inputIncrement.value = cfg.whiteIncrement;
+    this.el.inputWMinutes.value = cfg.whiteMinutes;
+    this.el.inputWIncrement.value = cfg.whiteIncrement;
+    this.el.inputBMinutes.value = cfg.blackMinutes;
+    this.el.inputBIncrement.value = cfg.blackIncrement;
+    this._syncClockModeInputs();
+
     if (cfg.mode === 'unlimited') {
       this.el.clockModeBadge.textContent = 'Sin reloj';
       this.el.clockIncW.textContent = '';
@@ -215,7 +236,7 @@ export class ClockPanel {
     } else {
       const modeName = cfg.mode === 'delay' ? 'Delay' : 'Fischer';
       const prefix = cfg.mode === 'delay' ? 'd' : '+';
-      if (cfg.whiteMinutes === cfg.blackMinutes && cfg.whiteIncrement === cfg.blackIncrement) {
+      if (!isAsym) {
         this.el.clockModeBadge.textContent = `${cfg.whiteMinutes} ${prefix} ${cfg.whiteIncrement} · ${modeName}`;
       } else {
         this.el.clockModeBadge.textContent = `Asimétrico · ${modeName}`;

@@ -1,7 +1,8 @@
 /**
  * Main Application Orchestrator — Ajedrez FIDE Internacional
  * Coordinates the FIDE rules engine, digital chess clock, synthesized audio,
- * modular UI views (BoardView, ClockPanel, NotationPanel), and responsive mobile tabs.
+ * modular UI views (BoardView, ClockPanel, NotationPanel), responsive mobile tabs,
+ * and P2P online play via shareable room links (?sala=CODE).
  */
 
 import { ChessEngine } from './chess-engine.js';
@@ -11,6 +12,7 @@ import { ChessSound } from './sound.js';
 import { BoardView } from './ui/board-view.js';
 import { ClockPanel } from './ui/clock-panel.js';
 import { NotationPanel } from './ui/notation-panel.js';
+import { OnlineRoom, getRoomCodeFromURL } from './online-room.js';
 
 class ChessApp {
   constructor() {
@@ -25,6 +27,7 @@ class ChessApp {
     this.gameStarted = false;
     this.gameoverDismissed = false;
     this.mobileTab = 'board';
+    this.shareUrl = '';
 
     injectPieceSVGDefs();
     this._cacheShellDOM();
@@ -34,6 +37,12 @@ class ChessApp {
     this.clockPanel.applyFromInputs(false);
     this._setMobileTab('board');
     this._renderAll();
+
+    // Auto-join if opened from a shared friend link (?sala=CODE)
+    const incomingRoom = getRoomCodeFromURL();
+    if (incomingRoom) {
+      this._joinOnlineRoom(incomingRoom);
+    }
   }
 
   _cacheShellDOM() {
@@ -45,6 +54,7 @@ class ChessApp {
 
       // Desktop left rail
       btnNewGame: document.getElementById('btn-new-game'),
+      btnSharePlay: document.getElementById('btn-share-play'),
       btnFlip: document.getElementById('btn-flip'),
       btnNotationLang: document.getElementById('btn-notation-lang'),
       notationLangLabel: document.getElementById('notation-lang-label'),
@@ -53,6 +63,7 @@ class ChessApp {
       soundLabel: document.getElementById('sound-label'),
 
       // Mobile header & bottom dock
+      btnMobileShare: document.getElementById('btn-mobile-share'),
       btnMobileLang: document.getElementById('btn-mobile-lang'),
       btnMobileFlip: document.getElementById('btn-mobile-flip'),
       btnMobileSound: document.getElementById('btn-mobile-sound'),
@@ -61,6 +72,27 @@ class ChessApp {
       btnTabNotation: document.getElementById('btn-tab-notation'),
       btnMobileNew: document.getElementById('btn-mobile-new'),
 
+      // Online Room Banner & Modal
+      onlineBanner: document.getElementById('online-banner'),
+      onlineBannerDot: document.getElementById('online-banner-dot'),
+      onlineBannerText: document.getElementById('online-banner-text'),
+      btnOnlineCopyQuick: document.getElementById('btn-online-copy-quick'),
+      btnOnlineLeave: document.getElementById('btn-online-leave'),
+
+      shareModal: document.getElementById('share-modal'),
+      btnShareClose: document.getElementById('btn-share-close'),
+      shareSetupView: document.getElementById('share-setup-view'),
+      shareRoomView: document.getElementById('share-room-view'),
+      shareColorSelect: document.getElementById('share-color-select'),
+      btnCreateRoom: document.getElementById('btn-create-room'),
+      shareLinkInput: document.getElementById('share-link-input'),
+      btnCopyShareLink: document.getElementById('btn-copy-share-link'),
+      btnNativeShare: document.getElementById('btn-native-share'),
+      shareRoomStatus: document.getElementById('share-room-status'),
+      shareJoinInput: document.getElementById('share-join-input'),
+      btnJoinRoom: document.getElementById('btn-join-room'),
+      btnLeaveRoomModal: document.getElementById('btn-leave-room-modal'),
+
       toast: document.getElementById('toast'),
     };
   }
@@ -68,13 +100,24 @@ class ChessApp {
   _initModules() {
     this.clock = new ChessClock({
       onTick: (state) => this.clockPanel?.renderState(state),
-      onFlagFall: (flaggedColor) => this._handleFlagFall(flaggedColor),
+      onFlagFall: (flaggedColor) => this._handleFlagFall(flaggedColor, true),
+    });
+
+    this.online = new OnlineRoom({
+      onStatusChange: (info) => this._renderOnlineState(info),
+      onPeerConnected: (info) => this._onPeerConnected(info),
+      onPeerDisconnected: () => {
+        this._showToast('Tu oponente se desconectó de la sala');
+        this._renderAll();
+      },
+      onMessage: (payload) => this._handleOnlineMessage(payload),
+      onError: (msg) => this._showToast(msg),
     });
 
     this.boardView = new BoardView({
       onSelectSquare: (sq) => this._selectSquare(sq),
       onAttemptMove: (from, to) => this._attemptMove(from, to),
-      onPromotionChosen: (from, to, promo) => this._commitMove(from, to, promo),
+      onPromotionChosen: (from, to, promo) => this._commitMove(from, to, promo, true),
       onReturnLive: () => this._goToPly(this.engine.history.length),
       onInspectGameOver: () => {
         this.gameoverDismissed = true;
@@ -85,39 +128,19 @@ class ChessApp {
 
     this.clockPanel = new ClockPanel({
       clock: this.clock,
-      onManualStart: () => this._startClockManually(),
+      onManualStart: () => this._startClockManually(true),
+      onTogglePause: () => this._toggleClockPause(true),
       onToast: (msg) => this._showToast(msg),
     });
 
     this.notationPanel = new NotationPanel({
       onNavigatePly: (ply) => this._goToPly(ply),
-      onClaimThreefold: () => {
-        if (this.engine.claimThreefoldDraw()) this._onGameEnded();
-      },
-      onClaimFifty: () => {
-        if (this.engine.claimFiftyMoveDraw()) this._onGameEnded();
-      },
-      onOfferDraw: () => {
-        if (this.engine.status !== 'playing') return;
-        this.engine.offerDraw(this.engine.turn);
-        this._renderFideAlerts();
-      },
-      onAcceptDraw: () => {
-        if (this.engine.acceptDraw()) this._onGameEnded();
-      },
-      onDeclineDraw: () => {
-        this.engine.declineDraw();
-        this._renderFideAlerts();
-        this._showToast('Oferta de tablas rechazada');
-      },
-      onResign: () => {
-        if (this.engine.status !== 'playing') return;
-        const sideLabel = this.engine.turn === 'w' ? 'Blancas' : 'Negras';
-        if (window.confirm(`¿Confirmas que ${sideLabel} abandonan la partida?`)) {
-          this.engine.resign(this.engine.turn);
-          this._onGameEnded();
-        }
-      },
+      onClaimThreefold: () => this._claimThreefold(true),
+      onClaimFifty: () => this._claimFifty(true),
+      onOfferDraw: () => this._offerDraw(true),
+      onAcceptDraw: () => this._acceptDraw(true),
+      onDeclineDraw: () => this._declineDraw(true),
+      onResign: () => this._resign(true),
       onCopyPGN: () => this._copyPGN(),
       onDownloadPGN: () => this._downloadPGN(),
       onCopyFEN: () => this._copyFEN(),
@@ -127,6 +150,9 @@ class ChessApp {
   _bindGlobalEvents() {
     this.el.btnNewGame.addEventListener('click', () => this.newGame());
     this.el.btnMobileNew.addEventListener('click', () => this.newGame());
+
+    this.el.btnSharePlay.addEventListener('click', () => this._openShareModal());
+    this.el.btnMobileShare.addEventListener('click', () => this._openShareModal());
 
     this.el.btnFlip.addEventListener('click', () => this._toggleFlip());
     this.el.btnMobileFlip.addEventListener('click', () => this._toggleFlip());
@@ -145,8 +171,50 @@ class ChessApp {
     });
     this.el.btnTabNotation.addEventListener('click', () => this._setMobileTab('notation'));
 
-    // Keyboard shortcuts for move history navigation
+    // Online share modal controls
+    this.el.btnShareClose.addEventListener('click', () => this._closeShareModal());
+    this.el.shareModal.addEventListener('click', (e) => {
+      if (e.target === this.el.shareModal) this._closeShareModal();
+    });
+
+    this.el.btnCreateRoom.addEventListener('click', () => this._createOnlineRoom());
+    this.el.btnJoinRoom.addEventListener('click', () => {
+      const raw = this.el.shareJoinInput.value.trim();
+      if (!raw) return;
+      const code = this._extractRoomCode(raw);
+      if (!code) {
+        this._showToast('Ingresa un enlace o código de sala válido');
+        return;
+      }
+      this._joinOnlineRoom(code);
+    });
+
+    this.el.btnCopyShareLink.addEventListener('click', () => this._copyShareLink());
+    this.el.btnOnlineCopyQuick.addEventListener('click', () => this._copyShareLink());
+
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      this.el.btnNativeShare.hidden = false;
+      this.el.btnNativeShare.addEventListener('click', () => this._nativeShareLink());
+    } else {
+      this.el.btnNativeShare.hidden = true;
+    }
+
+    const leaveOnline = () => {
+      this.online.disconnect(true);
+      this.shareUrl = '';
+      this._closeShareModal();
+      this._renderAll();
+      this._showToast('Volviste al modo local (2 jugadores en este dispositivo)');
+    };
+    this.el.btnOnlineLeave.addEventListener('click', leaveOnline);
+    this.el.btnLeaveRoomModal.addEventListener('click', leaveOnline);
+
+    // Keyboard shortcuts for move history navigation & modal close
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.el.shareModal.hidden) {
+        this._closeShareModal();
+        return;
+      }
       if (e.target.matches('input, select, textarea')) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -162,6 +230,268 @@ class ChessApp {
         this._goToPly(this.engine.history.length);
       }
     });
+  }
+
+  /* ---------- Online Multiplayer via Shared Link ---------- */
+
+  _openShareModal() {
+    this.el.shareModal.hidden = false;
+    this._syncShareModalViews();
+  }
+
+  _closeShareModal() {
+    this.el.shareModal.hidden = true;
+  }
+
+  _syncShareModalViews() {
+    const active = this.online.isActive();
+    this.el.shareSetupView.hidden = active;
+    this.el.shareRoomView.hidden = !active;
+    if (active && this.shareUrl) {
+      this.el.shareLinkInput.value = this.shareUrl;
+    }
+  }
+
+  _extractRoomCode(input) {
+    try {
+      const url = new URL(input);
+      const param = url.searchParams.get('sala');
+      if (param) return param.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    } catch {
+      // Not a full URL; treat as direct room code
+    }
+    return input.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  }
+
+  async _createOnlineRoom() {
+    const colorChoice = this.el.shareColorSelect.value;
+    this.el.btnCreateRoom.disabled = true;
+    this.el.btnCreateRoom.textContent = 'Creando sala...';
+
+    try {
+      // Reset to a fresh match with currently programmed clock settings before hosting
+      this._resetLocalGameState(false);
+
+      const { shareUrl, localColor } = await this.online.createRoom(colorChoice);
+      this.shareUrl = shareUrl;
+      this.el.shareLinkInput.value = shareUrl;
+
+      // Orient board to host's chosen color
+      this._setBoardFlip(localColor === 'b');
+      this._syncShareModalViews();
+      this._renderAll();
+      this._showToast('Sala creada · Comparte el enlace con tu oponente');
+    } catch (err) {
+      this._showToast(err.message || 'No se pudo crear la sala online');
+    } finally {
+      this.el.btnCreateRoom.disabled = false;
+      this.el.btnCreateRoom.textContent = 'Crear sala y generar enlace';
+    }
+  }
+
+  async _joinOnlineRoom(roomCode) {
+    this._openShareModal();
+    this.el.btnJoinRoom.disabled = true;
+    this.el.shareRoomStatus.textContent = `Conectando a la sala "${roomCode}"...`;
+
+    try {
+      await this.online.joinRoom(roomCode);
+      this.shareUrl = window.location.href;
+      this._syncShareModalViews();
+      this._showToast('Conectado a la partida online');
+    } catch (err) {
+      this._showToast(err.message || 'No se pudo unir a la sala');
+      this._syncShareModalViews();
+    } finally {
+      this.el.btnJoinRoom.disabled = false;
+    }
+  }
+
+  _onPeerConnected({ role }) {
+    if (role === 'host') {
+      const hostColor = this.online.localColor || 'w';
+      const guestColor = hostColor === 'w' ? 'b' : 'w';
+      const historyMoves = this.engine.history.map((m) => ({
+        from: m.from,
+        to: m.to,
+        promotion: m.promotion,
+      }));
+
+      this.online.send({
+        type: 'sync_init',
+        hostColor,
+        guestColor,
+        clockConfig: { ...this.clock.config },
+        historyMoves,
+        clockSnapshot: this.clock.getSnapshot(),
+      });
+
+      this._closeShareModal();
+      const sideLabel = hostColor === 'w' ? 'Blancas' : 'Negras';
+      this._showToast(`¡Oponente conectado! Juegas con ${sideLabel}`);
+      this._renderAll();
+    }
+  }
+
+  _handleOnlineMessage(msg) {
+    switch (msg.type) {
+      case 'sync_init': {
+        this.online.setLocalColor(msg.guestColor);
+        this._resetLocalGameState(false);
+        this.clockPanel.applyConfig(msg.clockConfig, false);
+        this.clockPanel.setDrawerOpen(false);
+
+        if (Array.isArray(msg.historyMoves) && msg.historyMoves.length > 0) {
+          for (const mv of msg.historyMoves) {
+            this.engine.makeMove(mv.from, mv.to, mv.promotion);
+          }
+          this.gameStarted = true;
+          this.viewPly = this.engine.history.length;
+        }
+
+        if (msg.clockSnapshot) {
+          this.clock.syncRemaining({
+            whiteMs: msg.clockSnapshot.whiteMs,
+            blackMs: msg.clockSnapshot.blackMs,
+          });
+          if (msg.clockSnapshot.running && !msg.clockSnapshot.paused && msg.clockSnapshot.activeColor) {
+            this.clock.startTurn(msg.clockSnapshot.activeColor);
+          }
+        }
+
+        this._setBoardFlip(msg.guestColor === 'b');
+        this._closeShareModal();
+        this._renderAll();
+        const sideLabel = msg.guestColor === 'w' ? 'Blancas' : 'Negras';
+        this._showToast(`Conectado · Juegas con ${sideLabel}`);
+        break;
+      }
+
+      case 'move': {
+        this._commitMove(msg.from, msg.to, msg.promotion || null, false);
+        if (typeof msg.whiteMs === 'number' && typeof msg.blackMs === 'number') {
+          this.clock.syncRemaining({ whiteMs: msg.whiteMs, blackMs: msg.blackMs });
+        }
+        break;
+      }
+
+      case 'start_clock':
+        this._startClockManually(false);
+        break;
+
+      case 'toggle_pause':
+        this.clock.syncRemaining({ whiteMs: msg.whiteMs, blackMs: msg.blackMs });
+        if (msg.paused) this.clock.pause();
+        else this.clock.resume();
+        break;
+
+      case 'offer_draw':
+        if (this.engine.status === 'playing') {
+          this.engine.offerDraw(msg.color);
+          this._renderFideAlerts();
+          this._showToast('Tu oponente ofrece tablas (Art. 9.1 FIDE)');
+        }
+        break;
+
+      case 'accept_draw':
+        this._acceptDraw(false);
+        break;
+
+      case 'decline_draw':
+        this._declineDraw(false);
+        break;
+
+      case 'claim_threefold':
+        this._claimThreefold(false);
+        break;
+
+      case 'claim_fifty':
+        this._claimFifty(false);
+        break;
+
+      case 'resign':
+        if (this.engine.status === 'playing') {
+          this.engine.resign(msg.color);
+          this._onGameEnded();
+        }
+        break;
+
+      case 'flag_fall':
+        this._handleFlagFall(msg.color, false);
+        break;
+
+      case 'rematch_start': {
+        const myColor = this.online.role === 'host' ? msg.hostColor : msg.guestColor;
+        this.online.setLocalColor(myColor);
+        this._resetLocalGameState(false);
+        this.clockPanel.applyConfig(msg.clockConfig, false);
+        this.clockPanel.setDrawerOpen(false);
+        this._setBoardFlip(myColor === 'b');
+        this._renderAll();
+        const sideLabel = myColor === 'w' ? 'Blancas' : 'Negras';
+        this._showToast(`Nueva partida online · Ahora juegas con ${sideLabel}`);
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  _renderOnlineState(info) {
+    const active = info.state !== 'idle';
+    this.el.onlineBanner.hidden = !active;
+    this.el.btnOnlineCopyQuick.hidden = info.state !== 'waiting';
+
+    this.el.onlineBannerDot.className = 'online-dot';
+    if (info.state === 'connected') {
+      this.el.onlineBannerDot.classList.add('is-online');
+      const colorText = info.localColor === 'w' ? 'Blancas' : info.localColor === 'b' ? 'Negras' : '';
+      this.el.onlineBannerText.textContent = colorText
+        ? `Online · Juegas con ${colorText}`
+        : 'Online · Conectado';
+      this.el.shareRoomStatus.textContent = 'Conectado con tu oponente.';
+    } else if (info.state === 'waiting') {
+      this.el.onlineBannerDot.classList.add('is-waiting');
+      this.el.onlineBannerText.textContent = `Sala ${info.roomCode} · Esperando oponente...`;
+      this.el.shareRoomStatus.textContent = 'Esperando a que tu amigo abra el enlace...';
+    } else if (info.state === 'joining' || info.state === 'creating') {
+      this.el.onlineBannerDot.classList.add('is-waiting');
+      this.el.onlineBannerText.textContent = info.detail || 'Conectando...';
+      this.el.shareRoomStatus.textContent = info.detail || 'Conectando...';
+    } else if (info.state === 'disconnected') {
+      this.el.onlineBannerDot.classList.add('is-offline');
+      this.el.onlineBannerText.textContent = 'Oponente desconectado';
+      this.el.shareRoomStatus.textContent = 'El oponente se desconectó.';
+    }
+
+    this._syncShareModalViews();
+  }
+
+  async _copyShareLink() {
+    const link = this.shareUrl || this.el.shareLinkInput.value;
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      this._showToast('Enlace de partida copiado · Envíalo a tu amigo');
+    } catch {
+      this.el.shareLinkInput.select();
+      this._showToast('Selecciona y copia el enlace manualmente');
+    }
+  }
+
+  async _nativeShareLink() {
+    const link = this.shareUrl || this.el.shareLinkInput.value;
+    if (!link || !navigator.share) return;
+    try {
+      await navigator.share({
+        title: 'Partida de Ajedrez FIDE',
+        text: 'Únete a mi partida de ajedrez FIDE en vivo:',
+        url: link,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
   }
 
   /* ---------- Actions & State Transitions ---------- */
@@ -181,10 +511,14 @@ class ChessApp {
     }
   }
 
-  _toggleFlip() {
-    this.flipped = !this.flipped;
+  _setBoardFlip(flipped) {
+    this.flipped = Boolean(flipped);
     this.boardView.setFlipped(this.flipped);
     this.clockPanel.setFlipped(this.flipped);
+  }
+
+  _toggleFlip() {
+    this._setBoardFlip(!this.flipped);
     this._renderBoardAndBars();
   }
 
@@ -213,17 +547,39 @@ class ChessApp {
     this.el.soundLabel.textContent = next ? 'Sonido: Sí' : 'Sonido: No';
   }
 
-  _startClockManually() {
+  _startClockManually(broadcast = true) {
     if (this.engine.status !== 'playing' || this.clock.config.mode === 'unlimited') return;
+    if (this.online.isActive() && !this.online.isConnected()) {
+      this._showToast('Espera a que se conecte tu oponente para iniciar el reloj');
+      return;
+    }
+
     this.gameStarted = true;
     this.clock.startTurn(this.engine.turn);
     this.clockPanel.setDrawerOpen(false);
     this.clockPanel.setLockState({ gameStarted: true, isPlaying: true });
     this._setMobileTab('board');
+
+    if (broadcast && this.online.isConnected()) {
+      this.online.send({ type: 'start_clock' });
+    }
     this._showToast('Reloj iniciado para ' + (this.engine.turn === 'w' ? 'Blancas' : 'Negras'));
   }
 
-  newGame() {
+  _toggleClockPause(broadcast = true) {
+    if (this.engine.status !== 'playing') return;
+    this.clock.togglePause();
+    if (broadcast && this.online.isConnected()) {
+      this.online.send({
+        type: 'toggle_pause',
+        paused: this.clock.paused,
+        whiteMs: this.clock.remaining.w,
+        blackMs: this.clock.remaining.b,
+      });
+    }
+  }
+
+  _resetLocalGameState(openClockDrawer = true) {
     this.engine.reset();
     this.viewPly = 0;
     this.selectedSquare = null;
@@ -233,10 +589,47 @@ class ChessApp {
 
     this.boardView.hidePromotionModal();
     this.boardView.hideGameOverModal();
-    this.clockPanel.setDrawerOpen(true);
+    this.clockPanel.setDrawerOpen(openClockDrawer);
     this.clockPanel.setLockState({ gameStarted: false, isPlaying: true });
     this.clockPanel.applyFromInputs(false);
+  }
 
+  newGame() {
+    // If playing online and connected, start an online rematch swapping colors!
+    if (this.online.isConnected()) {
+      const nextHostColor =
+        this.online.role === 'host'
+          ? this.online.localColor === 'w'
+            ? 'b'
+            : 'w'
+          : this.online.localColor;
+      const nextGuestColor = nextHostColor === 'w' ? 'b' : 'w';
+      const myNewColor = this.online.role === 'host' ? nextHostColor : nextGuestColor;
+
+      this.online.setLocalColor(myNewColor);
+      this._resetLocalGameState(false);
+      this._setBoardFlip(myNewColor === 'b');
+      this.online.send({
+        type: 'rematch_start',
+        hostColor: nextHostColor,
+        guestColor: nextGuestColor,
+        clockConfig: { ...this.clock.config },
+      });
+      this._setMobileTab('board');
+      this._renderAll();
+      this._showToast(
+        `Revancha online · Ahora juegas con ${myNewColor === 'w' ? 'Blancas' : 'Negras'}`
+      );
+      return;
+    }
+
+    // If waiting in an unjoined online room, disconnect cleanly back to local
+    if (this.online.isActive()) {
+      this.online.disconnect(true);
+      this.shareUrl = '';
+    }
+
+    this._resetLocalGameState(true);
     this._setMobileTab('board');
     this._renderAll();
     this._showToast('Nueva partida lista · Programa el reloj o mueve Blancas');
@@ -271,10 +664,10 @@ class ChessApp {
       this.boardView.openPromotionModal(from, to, this.engine.turn);
       return;
     }
-    this._commitMove(from, to, null);
+    this._commitMove(from, to, null, true);
   }
 
-  _commitMove(from, to, promotion) {
+  _commitMove(from, to, promotion, isLocalAction = true) {
     const movedColor = this.engine.turn;
     const wasFirstMove = !this.gameStarted;
 
@@ -293,12 +686,83 @@ class ChessApp {
       this.clock.switchTurn(movedColor, true);
     }
 
+    if (isLocalAction && this.online.isConnected()) {
+      this.online.send({
+        type: 'move',
+        from,
+        to,
+        promotion,
+        whiteMs: this.clock.remaining.w,
+        blackMs: this.clock.remaining.b,
+      });
+    }
+
     this._playMoveSound(record);
 
     if (this.engine.status !== 'playing') {
       this._onGameEnded();
     } else {
       this._renderAll();
+    }
+  }
+
+  _claimThreefold(broadcast = true) {
+    if (this.engine.claimThreefoldDraw()) {
+      if (broadcast && this.online.isConnected()) {
+        this.online.send({ type: 'claim_threefold' });
+      }
+      this._onGameEnded();
+    }
+  }
+
+  _claimFifty(broadcast = true) {
+    if (this.engine.claimFiftyMoveDraw()) {
+      if (broadcast && this.online.isConnected()) {
+        this.online.send({ type: 'claim_fifty' });
+      }
+      this._onGameEnded();
+    }
+  }
+
+  _offerDraw(broadcast = true) {
+    if (this.engine.status !== 'playing') return;
+    const offerColor = this.online.isConnected() ? this.online.localColor : this.engine.turn;
+    this.engine.offerDraw(offerColor);
+    if (broadcast && this.online.isConnected()) {
+      this.online.send({ type: 'offer_draw', color: offerColor });
+      this._showToast('Oferta de tablas enviada a tu oponente');
+    }
+    this._renderFideAlerts();
+  }
+
+  _acceptDraw(broadcast = true) {
+    if (this.engine.acceptDraw()) {
+      if (broadcast && this.online.isConnected()) {
+        this.online.send({ type: 'accept_draw' });
+      }
+      this._onGameEnded();
+    }
+  }
+
+  _declineDraw(broadcast = true) {
+    this.engine.declineDraw();
+    if (broadcast && this.online.isConnected()) {
+      this.online.send({ type: 'decline_draw' });
+    }
+    this._renderFideAlerts();
+    this._showToast('Oferta de tablas rechazada');
+  }
+
+  _resign(broadcast = true) {
+    if (this.engine.status !== 'playing') return;
+    const resignColor = this.online.isConnected() ? this.online.localColor : this.engine.turn;
+    const sideLabel = resignColor === 'w' ? 'Blancas' : 'Negras';
+    if (window.confirm(`¿Confirmas que ${sideLabel} abandonan la partida?`)) {
+      this.engine.resign(resignColor);
+      if (broadcast && this.online.isConnected()) {
+        this.online.send({ type: 'resign', color: resignColor });
+      }
+      this._onGameEnded();
     }
   }
 
@@ -316,9 +780,12 @@ class ChessApp {
     }
   }
 
-  _handleFlagFall(flaggedColor) {
+  _handleFlagFall(flaggedColor, broadcast = true) {
     if (this.engine.status !== 'playing') return;
     this.engine.flagFall(flaggedColor);
+    if (broadcast && this.online.isConnected()) {
+      this.online.send({ type: 'flag_fall', color: flaggedColor });
+    }
     this.sound.playGameEnd();
     this._onGameEnded();
   }
@@ -361,7 +828,7 @@ class ChessApp {
     this._renderFideAlerts();
     this._renderReviewBanner();
     this.clockPanel.setLockState({
-      gameStarted: this.gameStarted,
+      gameStarted: this.gameStarted || this.online.role === 'guest',
       isPlaying: this.engine.status === 'playing',
     });
   }
@@ -402,6 +869,9 @@ class ChessApp {
     const lastMove = this.viewPly > 0 ? this.engine.history[this.viewPly - 1] : null;
     const checkedKing = snap.inCheck ? this.engine.findKing(snap.turn, snap.board) : null;
 
+    const localPlayerColor = this.online.isActive() ? this.online.localColor : null;
+    const canInteract = !this.online.isActive() || this.online.isConnected();
+
     this.boardView.renderBoard({
       snapshot: snap,
       lastMove,
@@ -410,6 +880,8 @@ class ChessApp {
       selectedSquare: this.selectedSquare,
       legalTargets: this.legalTargets,
       checkedKing,
+      localPlayerColor,
+      canInteract,
     });
   }
 
@@ -435,11 +907,17 @@ class ChessApp {
   }
 
   _renderFideAlerts() {
+    // In online mode, only show Accept/Decline banner to the opponent who received the offer
+    const hideOwnOffer =
+      this.online.isConnected() &&
+      this.engine.drawOfferBy &&
+      this.engine.drawOfferBy === this.online.localColor;
+
     this.notationPanel.renderFideAlerts({
       isPlaying: this.engine.status === 'playing',
       canClaimThreefold: this.engine.canClaimThreefold,
       canClaimFiftyMove: this.engine.canClaimFiftyMove,
-      drawOfferBy: this.engine.drawOfferBy,
+      drawOfferBy: hideOwnOffer ? null : this.engine.drawOfferBy,
     });
   }
 
@@ -506,7 +984,7 @@ class ChessApp {
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
       this.el.toast.hidden = true;
-    }, 2600);
+    }, 2800);
   }
 }
 

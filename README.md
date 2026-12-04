@@ -1,15 +1,19 @@
 # Ajedrez FIDE Internacional
 
-Tablero de ajedrez web 100% frontend (HTML5, CSS3 y JavaScript modular ES6 sin dependencias externas) con diseño inspirado en **Chess.com**, versión adaptada para **escritorio, tablet y móvil**, listo para publicarse directamente en **GitHub Pages**.
+Tablero de ajedrez web 100% frontend (HTML5, CSS3 y JavaScript modular ES6) con diseño original en tonos oscuros y **azul violeta**, tipografía **Montserrat**, versión responsiva para **escritorio, tablet y móvil**, y **partidas online compartiendo un enlace**, publicado en **GitHub Pages**.
 
 🌐 **Demo en vivo:** https://j0cp3rd0m0.github.io/Chess/
 
 ## Características principales
 
 - **Tablero Blanco y Negro + Piezas de Madera**: Tablero de alto contraste en blanco y negro con piezas estilo Staunton talladas en SVG (madera clara de arce/boj para Blancas y nogal/caoba con reborde cálido para Negras).
-- **Diseño responsivo Escritorio y Móvil (estilo Chess.com)**:
-  - **Escritorio**: diseño de 3 columnas (barra lateral izquierda, tablero con relojes integrados en las barras de jugadores y panel derecho con reloj programable + planilla).
-  - **Móvil (`<= 900px`)**: barra superior compacta, cinta horizontal deslizable de jugadas en vivo sobre el tablero, tablero de ancho completo optimizado para pantalla táctil (arrastre con desplazamiento vertical para que el dedo no tape la pieza) y menú inferior fijo (*Tablero*, *Reloj*, *Planilla*, *Nueva*).
+- **Partidas online compartiendo enlace (P2P sin servidor propio)**:
+  - Crea una sala privada desde **Jugar con amigo (🔗)** eligiendo tu color (*Blancas*, *Negras* o *Aleatorio*) y usando el reloj FIDE programado.
+  - Comparte el enlace directo (`?sala=codigo`) por portapapeles o menú nativo del móvil (*WhatsApp*, *Telegram*, etc.).
+  - Sincronización en tiempo real vía WebRTC (PeerJS): jugadas, relojes, ofertas/reclamos de tablas FIDE, abandono, pausa y revancha automática intercambiando colores.
+- **Diseño responsivo Escritorio y Móvil**:
+  - **Escritorio**: barra lateral izquierda, tablero central con relojes integrados en las barras de jugadores y panel derecho con reloj programable y planilla.
+  - **Móvil (`<= 900px`)**: barra superior compacta con botón rápido de enlace online, cinta horizontal deslizable de jugadas en vivo sobre el tablero, tablero optimizado para pantalla táctil y barra inferior fija (*Tablero*, *Reloj*, *Planilla*, *Nueva*).
 - **Reglamento FIDE Internacional completo**:
   - Movimientos legales estrictos, clavadas absolutas y jaques dobles.
   - Enroque corto (`O-O`) y largo (`O-O-O`) respetando todas las condiciones FIDE (Art. 3.8.2).
@@ -24,20 +28,20 @@ Tablero de ajedrez web 100% frontend (HTML5, CSS3 y JavaScript modular ES6 sin d
   - Modalidad **Incremento Fischer (FIDE)**, **Retardo simple (Delay)** y **Tiempo asimétrico (hándicap)**.
   - Visualización de décimas de segundo por debajo de los 20 segundos.
 - **Nomenclatura movimiento a movimiento**:
-  - Planilla algebraica estándar con desambiguación completa en **Español (`R, D, T, A, C`)** e **Internacional FIDE (`K, Q, R, B, N`)**.
-  - Navegación interactiva por cualquier jugada anterior (clics, cinta táctil móvil o teclas `←` `→` `Inicio` `Fin`).
-  - Exportación en un clic: **Copiar PGN**, **Descargar `.pgn`** y **Copiar FEN**.
+  - Planilla algebraica estándar en **Español (`R, D, T, A, C`)** e **Internacional FIDE (`K, Q, R, B, N`)**.
+  - Navegación interactiva por cualquier jugada anterior y exportación **PGN** y **FEN**.
 
 ## Estructura modular del proyecto
 
 ```text
 ├── index.html
 ├── css/
-│   └── styles.css           # Estilos normalizados (escritorio, tablet y móvil)
+│   └── styles.css           # Estilos normalizados (azul violeta, Montserrat, responsivo)
 ├── js/
-│   ├── app.js               # Orquestador principal y pestañas móviles
+│   ├── app.js               # Orquestador principal, pestañas móviles y flujo online
 │   ├── chess-engine.js      # Motor puro de reglas FIDE + SAN/PGN/FEN
 │   ├── clock.js             # Reloj digital FIDE (Fischer, Delay, asimétrico)
+│   ├── online-room.js       # Salas P2P por enlace compartible (WebRTC / PeerJS)
 │   ├── pieces-svg.js        # Piezas Staunton de madera en SVG
 │   ├── sound.js             # Sonidos de madera sintetizados (Web Audio API)
 │   └── ui/
@@ -45,7 +49,7 @@ Tablero de ajedrez web 100% frontend (HTML5, CSS3 y JavaScript modular ES6 sin d
 │       ├── clock-panel.js   # Programador del reloj y sincronización de displays
 │       └── notation-panel.js# Planilla algebraica, cinta móvil y alertas FIDE
 ├── tests/
-│   └── fide-rules.test.mjs  # Pruebas automatizadas FIDE y validación de DOM
+│   └── fide-rules.test.mjs  # Pruebas automatizadas FIDE, DOM y estilo
 ├── .editorconfig
 ├── .gitattributes
 └── .nojekyll

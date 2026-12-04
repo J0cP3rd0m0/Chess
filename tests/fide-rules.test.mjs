@@ -256,7 +256,14 @@ test('Wooden SVG pieces, FIDE Clock programming, PGN export, and HTML DOM bindin
     const ids = [...src.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
     allIds.push(...ids);
   }
-  assert.ok(allIds.length > 50, 'Expected DOM bindings across modular UI files to be scanned');
+  assert.ok(allIds.length > 60, 'Expected DOM bindings across modular UI files to be scanned');
   const missing = allIds.filter((id) => !html.includes(`id="${id}"`));
   assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
+
+  // Verify Montserrat typography and blue-violet palette (no leftover green accents)
+  const css = fs.readFileSync(new URL('../css/styles.css', import.meta.url), 'utf8');
+  assert.ok(html.includes('family=Montserrat'), 'index.html should load Montserrat font');
+  assert.ok(css.includes("'Montserrat'"), 'styles.css should use Montserrat');
+  assert.ok(css.includes('#5e60f5'), 'styles.css should use blue-violet accent');
+  assert.ok(!css.includes('#81b64c'), 'styles.css should not contain green accent');
 });

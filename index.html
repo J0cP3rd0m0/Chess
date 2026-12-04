@@ -3,27 +3,32 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#262522" />
-  <title>Ajedrez FIDE Internacional · Tablero, Reloj y Planilla</title>
-  <meta name="description" content="Tablero de ajedrez reglamentario FIDE con piezas de madera, tablero blanco y negro, reloj programable y nomenclatura algebraica movimiento a movimiento." />
+  <meta name="theme-color" content="#23222b" />
+  <title>Ajedrez FIDE Internacional · Tablero, Reloj y Partida Online</title>
+  <meta name="description" content="Tablero de ajedrez reglamentario FIDE con piezas de madera, tablero blanco y negro, reloj programable, nomenclatura movimiento a movimiento y partidas online por enlace." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body data-mobile-tab="board">
-  <div class="chesscom-shell">
+  <div class="app-shell">
     <!-- Desktop Left Navigation Rail (hidden on mobile <= 900px) -->
     <nav class="left-rail" aria-label="Navegación principal">
       <div class="rail-brand" title="Ajedrez FIDE Internacional">
-        <span class="rail-logo-icon" aria-hidden="true">♟</span>
-        <span class="rail-logo-text">Chess<span class="rail-logo-dot">.FIDE</span></span>
+        <span class="rail-logo-icon" aria-hidden="true">♔</span>
+        <span class="rail-logo-text">Ajedrez <span class="rail-logo-accent">FIDE</span></span>
       </div>
 
       <div class="rail-menu">
         <button id="btn-new-game" class="rail-item rail-item-primary" type="button" title="Iniciar una nueva partida">
           <span class="rail-icon" aria-hidden="true">＋</span>
           <span class="rail-label">Nueva partida</span>
+        </button>
+
+        <button id="btn-share-play" class="rail-item rail-item-accent" type="button" title="Crear un enlace para jugar en vivo con un amigo">
+          <span class="rail-icon" aria-hidden="true">🔗</span>
+          <span class="rail-label">Jugar con amigo</span>
         </button>
 
         <button id="btn-toggle-clock-config" class="rail-item" type="button" aria-expanded="true" title="Programar los tiempos del reloj antes del juego">
@@ -56,8 +61,8 @@
     <!-- Mobile Top Header (visible on <= 900px) -->
     <header class="mobile-topbar" aria-label="Barra superior móvil">
       <div class="mobile-brand">
-        <span class="rail-logo-icon sm" aria-hidden="true">♟</span>
-        <span class="mobile-brand-text">Chess<span class="rail-logo-dot">.FIDE</span></span>
+        <span class="rail-logo-icon sm" aria-hidden="true">♔</span>
+        <span class="mobile-brand-text">Ajedrez <span class="rail-logo-accent">FIDE</span></span>
       </div>
 
       <div id="mobile-status-pill" class="mobile-status-pill" role="status" aria-live="polite">
@@ -66,17 +71,30 @@
       </div>
 
       <div class="mobile-top-actions">
+        <button id="btn-mobile-share" class="icon-btn icon-btn-accent" type="button" title="Compartir enlace y jugar con un amigo" aria-label="Jugar con amigo">🔗</button>
         <button id="btn-mobile-lang" class="icon-btn" type="button" title="Cambiar notación ES / FIDE">ES</button>
         <button id="btn-mobile-flip" class="icon-btn" type="button" title="Girar tablero" aria-label="Girar tablero">⇅</button>
         <button id="btn-mobile-sound" class="icon-btn" type="button" title="Sonido" aria-label="Activar o silenciar sonido" aria-pressed="true">🔊</button>
       </div>
     </header>
 
-    <!-- Main Workspace (Board Arena + Right Game Sidebar / Mobile Sheets) -->
+    <!-- Main Workspace (Board Arena + Right Game Sidebar / Mobile Tabs) -->
     <main class="workspace">
       <!-- Center Chessboard Column -->
       <section class="board-column" aria-label="Tablero de ajedrez">
-        <!-- Mobile Horizontal Live Move Strip (Chess.com Mobile signature) -->
+        <!-- Live Online Room Status Banner -->
+        <div id="online-banner" class="online-banner" hidden>
+          <div class="online-banner-left">
+            <span id="online-banner-dot" class="online-dot"></span>
+            <span id="online-banner-text">Sala online activa</span>
+          </div>
+          <div class="online-banner-actions">
+            <button id="btn-online-copy-quick" class="btn btn-xs btn-primary-flat" type="button" hidden>Copiar enlace</button>
+            <button id="btn-online-leave" class="btn btn-xs btn-dark" type="button">Salir</button>
+          </div>
+        </div>
+
+        <!-- Mobile Horizontal Live Move Strip -->
         <div class="mobile-move-bar" aria-label="Últimas jugadas">
           <button id="btn-mobile-prev" class="strip-nav-btn" type="button" title="Jugada anterior" aria-label="Jugada anterior">◀</button>
           <div id="mobile-move-strip" class="mobile-move-strip">
@@ -110,10 +128,10 @@
         <!-- History Review Banner -->
         <div id="review-banner" class="review-banner" hidden>
           <span id="review-banner-text">Revisando posición anterior</span>
-          <button id="btn-return-live" class="btn btn-xs btn-green" type="button">Volver en vivo</button>
+          <button id="btn-return-live" class="btn btn-xs btn-primary" type="button">Volver en vivo</button>
         </div>
 
-        <!-- Board Wrapper (Clean borderless Chess.com proportions, strict Black & White squares) -->
+        <!-- Board Wrapper (Strict Black & White squares + Wooden pieces) -->
         <div class="board-wrapper">
           <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez 8 por 8">
             <!-- 64 squares injected dynamically -->
@@ -135,7 +153,7 @@
               <h2 id="gameover-title">Jaque Mate</h2>
               <p id="gameover-reason" class="gameover-reason"></p>
               <div class="gameover-actions">
-                <button id="btn-gameover-new" class="btn btn-green btn-block" type="button">Nueva partida</button>
+                <button id="btn-gameover-new" class="btn btn-primary btn-block" type="button">Nueva partida</button>
                 <div class="gameover-secondary-row">
                   <button id="btn-gameover-inspect" class="btn btn-dark" type="button">Ver tablero</button>
                   <button id="btn-gameover-pgn" class="btn btn-dark" type="button">Descargar PGN</button>
@@ -189,7 +207,7 @@
               <span id="clock-mode-badge" class="clock-mode-title">15 + 10 · Fischer</span>
             </div>
             <div class="clock-quick-actions">
-              <button id="btn-clock-start" class="btn btn-xs btn-green-flat" type="button" title="Iniciar el reloj de Blancas antes del primer movimiento">
+              <button id="btn-clock-start" class="btn btn-xs btn-primary-flat" type="button" title="Iniciar el reloj de Blancas antes del primer movimiento">
                 ▶ Iniciar
               </button>
               <button id="btn-clock-pause" class="btn btn-xs btn-dark" type="button" title="Pausar o reanudar el reloj" disabled>
@@ -283,7 +301,7 @@
                 </div>
               </div>
 
-              <button id="btn-apply-clock" class="btn btn-green btn-block" type="button">
+              <button id="btn-apply-clock" class="btn btn-primary btn-block" type="button">
                 Aplicar tiempo programado
               </button>
             </div>
@@ -301,7 +319,7 @@
           <div id="draw-offer-banner" class="draw-offer-banner" hidden>
             <span id="draw-offer-text">Blancas ofrecen tablas</span>
             <div class="draw-offer-btns">
-              <button id="btn-accept-draw" class="btn btn-xs btn-green-flat" type="button">Aceptar</button>
+              <button id="btn-accept-draw" class="btn btn-xs btn-primary-flat" type="button">Aceptar</button>
               <button id="btn-decline-draw" class="btn btn-xs btn-dark" type="button">Rechazar</button>
             </div>
           </div>
@@ -360,7 +378,7 @@
       </aside>
     </main>
 
-    <!-- Mobile Fixed Bottom Navigation Dock (Chess.com Mobile App style, <= 900px) -->
+    <!-- Mobile Fixed Bottom Navigation Dock (<= 900px) -->
     <nav class="mobile-dock" aria-label="Menú inferior móvil">
       <button id="btn-tab-board" class="dock-btn is-active" type="button" data-tab="board">
         <span class="dock-icon" aria-hidden="true">▦</span>
@@ -378,11 +396,70 @@
         <span id="mobile-alert-dot" class="dock-alert-dot" hidden aria-label="Aviso FIDE disponible"></span>
       </button>
 
-      <button id="btn-mobile-new" class="dock-btn dock-btn-green" type="button">
+      <button id="btn-mobile-new" class="dock-btn dock-btn-primary" type="button">
         <span class="dock-icon" aria-hidden="true">＋</span>
         <span class="dock-label">Nueva</span>
       </button>
     </nav>
+
+    <!-- Online Share-Link Modal -->
+    <div id="share-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="share-modal-card">
+        <div class="share-modal-header">
+          <h2 id="share-modal-title">Jugar online con enlace</h2>
+          <button id="btn-share-close" class="modal-close-btn" type="button" aria-label="Cerrar">✕</button>
+        </div>
+
+        <!-- Setup View (Create or Join) -->
+        <div id="share-setup-view" class="share-view">
+          <p class="share-desc">
+            Crea una sala privada con el reloj FIDE actual y comparte el enlace directo para jugar en tiempo real desde cualquier dispositivo.
+          </p>
+
+          <label class="field">
+            <span>Jugar con piezas</span>
+            <select id="share-color-select">
+              <option value="w">Blancas</option>
+              <option value="b">Negras</option>
+              <option value="random">Color aleatorio</option>
+            </select>
+          </label>
+
+          <button id="btn-create-room" class="btn btn-primary btn-block" type="button">
+            Crear sala y generar enlace
+          </button>
+
+          <div class="share-divider"><span>o únete a una sala existente</span></div>
+
+          <div class="share-join-row">
+            <input type="text" id="share-join-input" placeholder="Pega el enlace o código de sala" autocomplete="off" />
+            <button id="btn-join-room" class="btn btn-dark btn-sm" type="button">Unirse</button>
+          </div>
+        </div>
+
+        <!-- Active Room View (Share Link + Status) -->
+        <div id="share-room-view" class="share-view" hidden>
+          <p id="share-room-status" class="share-status-box">Esperando a que tu amigo abra el enlace...</p>
+
+          <label class="field">
+            <span>Enlace para compartir</span>
+            <input type="text" id="share-link-input" readonly />
+          </label>
+
+          <div class="share-link-actions">
+            <button id="btn-copy-share-link" class="btn btn-primary btn-block" type="button">
+              Copiar enlace
+            </button>
+            <button id="btn-native-share" class="btn btn-dark btn-block" type="button" hidden>
+              Compartir (WhatsApp / Apps)
+            </button>
+            <button id="btn-leave-room-modal" class="btn btn-danger-dark btn-sm btn-block" type="button">
+              Cerrar sala y volver a modo local
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

@@ -190,6 +190,31 @@ export class ChessClock {
     this._emitTick();
   }
 
+  /**
+   * Synchronizes remaining clock times from authoritative online move payloads.
+   */
+  syncRemaining({ whiteMs, blackMs }) {
+    if (typeof whiteMs === 'number' && Number.isFinite(whiteMs)) {
+      this.remaining.w = Math.max(0, whiteMs);
+    }
+    if (typeof blackMs === 'number' && Number.isFinite(blackMs)) {
+      this.remaining.b = Math.max(0, blackMs);
+    }
+    this._emitTick();
+  }
+
+  getSnapshot() {
+    return {
+      config: { ...this.config },
+      whiteMs: this.remaining.w,
+      blackMs: this.remaining.b,
+      activeColor: this.activeColor,
+      running: this.running,
+      paused: this.paused,
+      flagged: this.flagged,
+    };
+  }
+
   _scheduleLoop() {
     this._clearLoop();
     // Use setInterval at 50ms so ticking continues reliably even if tab throttling occurs

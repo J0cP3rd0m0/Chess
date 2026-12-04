@@ -88,13 +88,25 @@ export class BoardView {
     this.flipped = Boolean(flipped);
   }
 
-  renderBoard({ snapshot, lastMove, isLive, isPlaying, selectedSquare, legalTargets, checkedKing }) {
+  renderBoard({
+    snapshot,
+    lastMove,
+    isLive,
+    isPlaying,
+    selectedSquare,
+    legalTargets,
+    checkedKing,
+    localPlayerColor = null,
+    canInteract = true,
+  }) {
     this._currentBoardState = {
       snapshot,
       isLive,
       isPlaying,
       selectedSquare,
       legalTargets,
+      localPlayerColor,
+      canInteract,
     };
 
     const fragment = document.createDocumentFragment();
@@ -159,7 +171,8 @@ export class BoardView {
 
         const piece = snapshot.board[row][col];
         if (piece) {
-          if (isLive && isPlaying && piece.color === snapshot.turn) {
+          const isAllowedSide = !localPlayerColor || piece.color === localPlayerColor;
+          if (isLive && isPlaying && canInteract && isAllowedSide && piece.color === snapshot.turn) {
             sqEl.classList.add('has-own-piece');
           }
           sqEl.insertAdjacentHTML('beforeend', getPieceSVG(piece.color, piece.type));
@@ -299,12 +312,14 @@ export class BoardView {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.pendingPromotion || !this._currentBoardState) return;
 
-    const { snapshot, isLive, isPlaying, selectedSquare, legalTargets } = this._currentBoardState;
+    const { snapshot, isLive, isPlaying, selectedSquare, legalTargets, localPlayerColor, canInteract } =
+      this._currentBoardState;
     if (!isLive) {
       this.callbacks.onReturnLive();
       return;
     }
-    if (!isPlaying) return;
+    if (!isPlaying || !canInteract) return;
+    if (localPlayerColor && snapshot.turn !== localPlayerColor) return;
 
     const sq = this._getSquareFromPoint(e.clientX, e.clientY);
     if (!sq) return;
